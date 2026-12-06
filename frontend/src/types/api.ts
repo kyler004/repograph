@@ -1,0 +1,210 @@
+export type RepoStatus = 'pending' | 'indexing' | 'ready' | 'failed';
+export type NodeType = 'file' | 'class' | 'function' | 'component' | 'api_endpoint';
+export type EdgeType = 'IMPORTS' | 'CALLS' | 'INHERITS' | 'CALLS_API';
+export type BlastDirection = 'upstream' | 'downstream' | 'both';
+export type LayoutMode = 'hierarchical' | 'force';
+export type RiskLevel = 'Low' | 'Medium' | 'High' | 'Critical';
+
+export interface RepoItem {
+  id: string;
+  name: string;
+  git_url: string;
+  default_branch: string;
+  last_indexed_commit: string | null;
+  status: RepoStatus;
+  last_error: string | null;
+  node_count: number;
+  edge_count: number;
+  endpoint_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RepoCreatePayload {
+  name: string;
+  git_url: string;
+  default_branch: string;
+  auth_token?: string | null;
+  webhook_secret?: string | null;
+}
+
+export interface GraphNodeItem {
+  id: string;
+  repo_id: string;
+  repo_name: string;
+  node_type: NodeType;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+  language: string;
+  start_line: number;
+  end_line: number;
+  signature: string | null;
+  normalized_route: string | null;
+  depth: number;
+  metadata: Record<string, unknown>;
+}
+
+export interface GraphEdgeItem {
+  id: string;
+  source_node_id: string;
+  target_node_id: string;
+  edge_type: EdgeType;
+  is_cross_repo: boolean;
+  call_site_line: number | null;
+  confidence: number;
+  metadata: Record<string, unknown>;
+}
+
+export interface BlastRadiusMetrics {
+  total_nodes: number;
+  total_edges: number;
+  impacted_repos: string[];
+  cross_repo_edges: number;
+  max_hop_reached: number;
+  query_time_ms: number;
+  truncated: boolean;
+}
+
+export interface GraphSubgraphResponse {
+  target_node_id?: string;
+  direction?: BlastDirection;
+  depth?: number;
+  nodes: GraphNodeItem[];
+  edges: GraphEdgeItem[];
+  metrics: BlastRadiusMetrics;
+}
+
+export interface SymbolSearchItem {
+  id: string;
+  repo_id: string;
+  repo_name: string;
+  node_type: NodeType;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+  language: string;
+  start_line: number;
+  end_line: number;
+  signature: string | null;
+  normalized_route: string | null;
+  score: number;
+}
+
+export interface SymbolSourceResponse {
+  id: string;
+  repo_id: string;
+  repo_name: string;
+  node_type: NodeType;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+  language: string;
+  start_line: number;
+  end_line: number;
+  signature: string | null;
+  normalized_route: string | null;
+  context_start_line: number;
+  context_end_line: number;
+  total_file_lines: number;
+  code: string;
+  caller_count: number;
+  callee_count: number;
+  cross_repo_caller_count: number;
+  cross_repo_callee_count: number;
+}
+
+export interface OrphanEndpointItem {
+  id: string;
+  repo_id: string;
+  repo_name: string;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  normalized_route: string | null;
+}
+
+export interface DeadSymbolItem {
+  id: string;
+  repo_id: string;
+  repo_name: string;
+  node_type: NodeType;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+  start_line: number;
+  end_line: number;
+}
+
+export interface OrphansResponse {
+  orphaned_endpoints: OrphanEndpointItem[];
+  dead_symbols: DeadSymbolItem[];
+}
+
+export interface CycleNodeItem {
+  id: string;
+  repo_id: string;
+  repo_name: string;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+}
+
+export interface CycleItem {
+  size: number;
+  repo_name: string;
+  nodes: CycleNodeItem[];
+}
+
+export interface CyclesResponse {
+  cycles: CycleItem[];
+}
+
+export interface BridgeNodeSummary {
+  id: string;
+  repo_id: string;
+  repo_name: string;
+  node_type: NodeType;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+  start_line: number;
+  normalized_route: string | null;
+}
+
+export interface BridgeItem {
+  edge_id: string;
+  edge_type: EdgeType;
+  call_site_line: number | null;
+  confidence: number;
+  client_route: string | null;
+  server_route: string | null;
+  source: BridgeNodeSummary;
+  target: BridgeNodeSummary;
+}
+
+export interface BridgesResponse {
+  bridges: BridgeItem[];
+}
+
+export interface ImpactedRepoSummary {
+  repo_name: string;
+  affected_nodes: number;
+  affected_files: number;
+  direct_callers: number;
+}
+
+export interface ImpactBriefResponse {
+  node_id: string;
+  qualified_name: string;
+  risk_level: RiskLevel;
+  source_mode: 'llm' | 'heuristic';
+  summary: string;
+  impacted_repositories: ImpactedRepoSummary[];
+  breaking_risks: string[];
+  migration_checklist_markdown: string;
+  total_impacted_nodes: number;
+  cross_repo_edges: number;
+}

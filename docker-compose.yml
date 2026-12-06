@@ -1,0 +1,91 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-repograph}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-repograph}
+      POSTGRES_DB: ${POSTGRES_DB:-repograph}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-repograph} -d ${POSTGRES_DB:-repograph}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
+      REDIS_URL: redis://redis:6379/0
+      REPO_STORAGE_DIR: /var/data/repograph/repos
+      ANTIGRAVITY_DIR: /app/.antigravity
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      RUN_MIGRATIONS: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - repograph_repos:/var/data/repograph/repos
+      - ./.antigravity:/app/.antigravity:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["celery", "-A", "app.core.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
+      SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
+      REDIS_URL: redis://redis:6379/0
+      REPO_STORAGE_DIR: /var/data/repograph/repos
+      ANTIGRAVITY_DIR: /app/.antigravity
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - repograph_repos:/var/data/repograph/repos
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  repograph_repos:

@@ -1,0 +1,45 @@
+from datetime import datetime
+from uuid import UUID
+from pydantic import BaseModel, Field
+
+
+class RepoCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    git_url: str = Field(min_length=1)
+    default_branch: str = Field(default="main", min_length=1, max_length=100)
+    auth_token: str | None = Field(default=None)
+    webhook_secret: str | None = Field(default=None)
+
+
+class ReindexRequest(BaseModel):
+    force_full: bool = False
+
+
+class RepoOut(BaseModel):
+    id: UUID
+    name: str
+    git_url: str
+    default_branch: str
+    last_indexed_commit: str | None = None
+    status: str
+    last_error: str | None = None
+    node_count: int = 0
+    edge_count: int = 0
+    endpoint_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class IndexRunOut(BaseModel):
+    id: UUID
+    repo_id: UUID
+    trigger: str
+    commit_sha: str | None = None
+    status: str
+    files_scanned: int
+    files_changed: int
+    nodes_upserted: int
+    edges_created: int
+    error_message: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
