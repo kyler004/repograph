@@ -1,0 +1,177 @@
+import type {
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+  TextareaHTMLAttributes,
+} from 'react';
+import {
+  RiCheckboxCircleFill,
+  RiCloseCircleFill,
+  RiErrorWarningFill,
+  RiInformationFill,
+  RiSearchLine,
+} from '@remixicon/react';
+
+export function Kbd({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return (
+    <kbd
+      className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-surface border border-border-strong font-mono text-[10px] font-semibold text-ink-muted leading-none ${className}`}
+    >
+      {children}
+    </kbd>
+  );
+}
+
+export function FieldLabel({
+  htmlFor,
+  children,
+  optional = false,
+  trailing,
+}: {
+  htmlFor?: string;
+  children: ReactNode;
+  optional?: boolean;
+  trailing?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 mb-1.5">
+      <label
+        htmlFor={htmlFor}
+        className="text-xs font-semibold text-ink-secondary tracking-[-0.01em]"
+      >
+        {children}
+        {optional && <span className="ml-1.5 font-normal text-ink-muted">(optional)</span>}
+      </label>
+      {trailing}
+    </div>
+  );
+}
+
+export function FieldMessage({
+  tone = 'hint',
+  children,
+}: {
+  tone?: 'hint' | 'error' | 'success';
+  children: ReactNode;
+}) {
+  const styles = {
+    hint: 'text-ink-muted',
+    error: 'text-crimson-300',
+    success: 'text-signal-300',
+  }[tone];
+
+  const icon =
+    tone === 'error' ? (
+      <RiErrorWarningFill className="w-3.5 h-3.5 shrink-0 text-crimson-400" />
+    ) : tone === 'success' ? (
+      <RiCheckboxCircleFill className="w-3.5 h-3.5 shrink-0 text-signal-400" />
+    ) : (
+      <RiInformationFill className="w-3.5 h-3.5 shrink-0 text-navy-400" />
+    );
+
+  return (
+    <p className={`mt-1.5 flex items-center gap-1.5 text-[11px] leading-snug ${styles}`}>
+      {icon}
+      <span>{children}</span>
+    </p>
+  );
+}
+
+export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  state?: 'default' | 'error' | 'success';
+  leadingIcon?: ReactNode;
+  trailingSlot?: ReactNode;
+  mono?: boolean;
+}
+
+const STATE_BORDER: Record<NonNullable<InputProps['state']>, string> = {
+  default: 'border-border-subtle focus-within:border-cobalt-400 focus-within:ring-2 focus-within:ring-cobalt-400/25',
+  error: 'border-crimson-500/70 focus-within:border-crimson-400 focus-within:ring-2 focus-within:ring-crimson-500/25',
+  success: 'border-signal-500/70 focus-within:border-signal-400 focus-within:ring-2 focus-within:ring-signal-500/25',
+};
+
+export function Input({
+  state = 'default',
+  leadingIcon,
+  trailingSlot,
+  mono = false,
+  className = '',
+  ...props
+}: InputProps) {
+  return (
+    <div
+      className={`flex items-center gap-2 h-9 px-3 rounded-[var(--radius-sm)] bg-canvas border transition-colors ${STATE_BORDER[state]} ${className}`}
+    >
+      {leadingIcon && <span className="text-ink-muted shrink-0 inline-flex">{leadingIcon}</span>}
+      <input
+        className={`w-full bg-transparent text-[13px] text-ink-primary placeholder:text-navy-400 focus:outline-none ${
+          mono ? 'font-mono text-xs' : ''
+        }`}
+        {...props}
+      />
+      {trailingSlot && <span className="shrink-0 inline-flex items-center">{trailingSlot}</span>}
+    </div>
+  );
+}
+
+export interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  onClear?: () => void;
+  shortcut?: string;
+}
+
+export function SearchInput({
+  value,
+  onClear,
+  shortcut,
+  className = '',
+  ...props
+}: SearchInputProps) {
+  const hasValue = typeof value === 'string' && value.length > 0;
+  return (
+    <Input
+      type="text"
+      value={value}
+      leadingIcon={<RiSearchLine className="w-4 h-4 text-ink-muted" />}
+      trailingSlot={
+        hasValue && onClear ? (
+          <button
+            type="button"
+            onClick={onClear}
+            aria-label="Clear search"
+            className="text-ink-muted hover:text-ink-primary transition-colors cursor-pointer"
+          >
+            <RiCloseCircleFill className="w-4 h-4" />
+          </button>
+        ) : shortcut ? (
+          <Kbd>{shortcut}</Kbd>
+        ) : null
+      }
+      className={className}
+      {...props}
+    />
+  );
+}
+
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  state?: 'default' | 'error' | 'success';
+}
+
+export function Textarea({ state = 'default', className = '', ...props }: TextareaProps) {
+  return (
+    <textarea
+      className={`w-full px-3 py-2 rounded-[var(--radius-sm)] bg-canvas border text-[13px] text-ink-primary placeholder:text-navy-400 focus:outline-none resize-none transition-colors ${STATE_BORDER[state]} ${className}`}
+      {...props}
+    />
+  );
+}
+
+export function Select({ className = '', children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select
+      className={`h-9 px-3 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle hover:border-border-strong focus:border-cobalt-400 focus:ring-2 focus:ring-cobalt-400/25 focus:outline-none text-[13px] text-ink-primary transition-colors cursor-pointer ${className}`}
+      {...props}
+    >
+      {children}
+    </select>
+  );
+}

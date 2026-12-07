@@ -1,35 +1,161 @@
 @import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme {
+  /* Typography */
+  --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Navy Scale — Anchored on #070D21 (Abyss) & #0F1B43 (Midnight) */
+  --color-navy-950: #070D21;
+  --color-navy-900: #0A122E;
+  --color-navy-800: #0F1B43;
+  --color-navy-700: #16265A;
+  --color-navy-600: #203575;
+  --color-navy-500: #2E4794;
+  --color-navy-400: #4A65B5;
+  --color-navy-300: #7E94D4;
+  --color-navy-200: #B8C5EA;
+  --color-navy-100: #E0E7FA;
+  --color-navy-50: #F4F7FF;
+
+  /* Signal Green Scale — Anchored on #389440 */
+  --color-signal-950: #091E0D;
+  --color-signal-900: #113617;
+  --color-signal-800: #1B5223;
+  --color-signal-700: #256E2E;
+  --color-signal-600: #2E8136;
+  --color-signal-500: #389440;
+  --color-signal-400: #4DB556;
+  --color-signal-300: #74CD7B;
+  --color-signal-200: #A6E2AB;
+  --color-signal-100: #D6F4D8;
+  --color-signal-50: #EFFBF0;
+
+  /* Royal Cobalt Scale — Anchored on #121192 */
+  --color-cobalt-950: #080745;
+  --color-cobalt-900: #0C0B63;
+  --color-cobalt-800: #0F0E7A;
+  --color-cobalt-700: #100F86;
+  --color-cobalt-600: #121192;
+  --color-cobalt-500: #2325BD;
+  --color-cobalt-400: #484CE0;
+  --color-cobalt-300: #787DF2;
+  --color-cobalt-200: #A8ACFA;
+  --color-cobalt-100: #D4D7FD;
+  --color-cobalt-50: #EEF0FF;
+
+  /* Semantic Diagnostic & Blast-Radius Accents */
+  --color-bridge-900: #2B2110;
+  --color-bridge-500: #D99316;
+  --color-bridge-400: #F5B73B;
+  --color-bridge-300: #F9CE6F;
+
+  --color-crimson-900: #2D1120;
+  --color-crimson-500: #D9384D;
+  --color-crimson-400: #F05B6C;
+  --color-crimson-300: #F7949F;
+
+  --color-azure-900: #0D2545;
+  --color-azure-500: #268FE0;
+  --color-azure-400: #56B4F9;
+  --color-azure-300: #91CEFC;
+
+  /* Semantic Surface & Ink Aliases */
+  --color-canvas: #070D21;
+  --color-shell: #0A122E;
+  --color-surface: #0F1B43;
+  --color-surface-raised: #16265A;
+  --color-border-subtle: #1C2D63;
+  --color-border-strong: #2B4188;
+  --color-ink-primary: #F4F7FF;
+  --color-ink-secondary: #B8C5EA;
+  --color-ink-muted: #7E94D4;
+
+  /* Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  /* Abyssal Shadows */
+  --shadow-panel: 0 8px 24px -6px rgba(3, 7, 20, 0.65), inset 0 1px 0 0 rgba(244, 247, 255, 0.05);
+  --shadow-modal: 0 24px 56px -12px rgba(2, 5, 16, 0.85), inset 0 1px 0 0 rgba(244, 247, 255, 0.06);
+  --shadow-button: 0 1px 2px rgba(3, 7, 20, 0.45), inset 0 1px 0 0 rgba(244, 247, 255, 0.14);
+}
 
 @layer base {
   :root {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    font-family: var(--font-sans);
     color-scheme: dark;
+    background-color: var(--color-canvas);
+    color: var(--color-ink-primary);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-sans);
+    letter-spacing: -0.02em;
   }
 
   code,
   pre,
+  kbd,
   .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--font-mono);
   }
 }
 
-/* Custom sleek scrollbars */
+/* Custom Abyssal Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0f14;
+  background: #070D21;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #243040;
+  background: #1C2D63;
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334358;
+  background: #2E4794;
+}
+
+/* Custom Range Input (Depth Slider) */
+input[type='range'].rg-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range'].rg-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: #1C2D63;
+}
+
+input[type='range'].rg-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  background: #389440;
+  border: 2px solid #F4F7FF;
+  box-shadow: 0 2px 6px rgba(3, 7, 20, 0.6);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+input[type='range'].rg-slider::-webkit-slider-thumb:hover {
+  background: #4DB556;
+  transform: scale(1.08);
 }
 
 /* Shiki code inspector line rendering */
