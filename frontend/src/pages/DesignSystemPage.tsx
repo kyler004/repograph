@@ -1,16 +1,12 @@
-import { useMemo, useState, type ComponentType } from 'react';
+import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import {
   RiAddLine,
-  RiAlertFill,
   RiAlertLine,
-  RiApps2Line,
   RiArrowLeftLine,
-  RiArrowRightSLine,
   RiBugLine,
   RiCheckLine,
   RiCheckboxCircleFill,
   RiCodeSSlashLine,
-  RiCompass3Line,
   RiCpuLine,
   RiDeleteBinLine,
   RiErrorWarningFill,
@@ -20,42 +16,34 @@ import {
   RiFlowChart,
   RiFocus3Fill,
   RiFocus3Line,
-  RiFontSize,
   RiGitBranchLine,
   RiGitCommitLine,
   RiGitRepositoryCommitsFill,
   RiGitRepositoryFill,
   RiGitRepositoryLine,
-  RiLayoutGridLine,
   RiLinkM,
   RiLock2Fill,
   RiLockUnlockLine,
   RiLoopLeftLine,
   RiNodeTree,
-  RiPaletteLine,
   RiPulseLine,
   RiRefreshLine,
   RiRestartLine,
   RiSearchLine,
-  RiSettings3Line,
   RiShareLine,
   RiShieldCheckFill,
   RiSparkling2Fill,
   RiSparkling2Line,
-  RiStackLine,
   RiTerminalBoxLine,
 } from '@remixicon/react';
 import {
   AlertBanner,
   Badge,
   Button,
-  Card,
-  CardHeader,
   FieldLabel,
   FieldMessage,
   Input,
   Kbd,
-  MetricTile,
   SearchInput,
   SegmentedControl,
   Select,
@@ -67,7 +55,7 @@ import {
   BLAST_HOP_TOKENS,
   COBALT_SCALE,
   CORE_PALETTE,
-  GRAPH_REPO_COLORS,
+  INK_AND_BORDERS,
   NAVY_SCALE,
   SEMANTIC_ACCENTS,
   SIGNAL_SCALE,
@@ -86,46 +74,46 @@ interface IconEntry {
 
 const REPOGRAPH_ICONS: IconEntry[] = [
   { name: 'RiGitRepositoryCommitsFill', style: 'fill', domain: 'Brand Mark', Icon: RiGitRepositoryCommitsFill },
-  { name: 'RiGitRepositoryLine', style: 'line', domain: 'Repository List', Icon: RiGitRepositoryLine },
-  { name: 'RiGitRepositoryFill', style: 'fill', domain: 'Active Repository', Icon: RiGitRepositoryFill },
-  { name: 'RiGitBranchLine', style: 'line', domain: 'Hierarchical Layout', Icon: RiGitBranchLine },
-  { name: 'RiNodeTree', style: 'line', domain: 'Architecture Graph', Icon: RiNodeTree },
-  { name: 'RiFlowChart', style: 'line', domain: 'Dependency Flow', Icon: RiFlowChart },
+  { name: 'RiGitRepositoryLine', style: 'line', domain: 'Repository', Icon: RiGitRepositoryLine },
+  { name: 'RiGitRepositoryFill', style: 'fill', domain: 'Active Repo', Icon: RiGitRepositoryFill },
+  { name: 'RiGitBranchLine', style: 'line', domain: 'Hierarchical', Icon: RiGitBranchLine },
+  { name: 'RiNodeTree', style: 'line', domain: 'Overview Graph', Icon: RiNodeTree },
+  { name: 'RiFlowChart', style: 'line', domain: 'Call Chain', Icon: RiFlowChart },
   { name: 'RiFocus3Line', style: 'line', domain: 'Focus Symbol', Icon: RiFocus3Line },
-  { name: 'RiFocus3Fill', style: 'fill', domain: 'Blast Radius Active', Icon: RiFocus3Fill },
-  { name: 'RiLinkM', style: 'line', domain: 'Cross-Repo Bridge', Icon: RiLinkM },
-  { name: 'RiShareLine', style: 'line', domain: 'Graph Edges', Icon: RiShareLine },
+  { name: 'RiFocus3Fill', style: 'fill', domain: 'Blast Active', Icon: RiFocus3Fill },
+  { name: 'RiLinkM', style: 'line', domain: 'API Bridge', Icon: RiLinkM },
+  { name: 'RiShareLine', style: 'line', domain: 'Force Layout', Icon: RiShareLine },
   { name: 'RiSearchLine', style: 'line', domain: 'Symbol Search', Icon: RiSearchLine },
-  { name: 'RiAddLine', style: 'line', domain: 'Add Repository', Icon: RiAddLine },
-  { name: 'RiRefreshLine', style: 'line', domain: 'Re-Index Trigger', Icon: RiRefreshLine },
-  { name: 'RiRestartLine', style: 'line', domain: 'Reset Overview', Icon: RiRestartLine },
+  { name: 'RiAddLine', style: 'line', domain: 'Register Repo', Icon: RiAddLine },
+  { name: 'RiRefreshLine', style: 'line', domain: 'Re-Index', Icon: RiRefreshLine },
+  { name: 'RiRestartLine', style: 'line', domain: 'Reset View', Icon: RiRestartLine },
   { name: 'RiExpandDiagonalLine', style: 'line', domain: 'Fit Canvas', Icon: RiExpandDiagonalLine },
-  { name: 'RiDeleteBinLine', style: 'line', domain: 'Delete Repository', Icon: RiDeleteBinLine },
-  { name: 'RiCodeSSlashLine', style: 'line', domain: 'Symbol & Code Tab', Icon: RiCodeSSlashLine },
+  { name: 'RiDeleteBinLine', style: 'line', domain: 'Remove Repo', Icon: RiDeleteBinLine },
+  { name: 'RiCodeSSlashLine', style: 'line', domain: 'Code Inspector', Icon: RiCodeSSlashLine },
   { name: 'RiFileCodeLine', style: 'line', domain: 'Source File', Icon: RiFileCodeLine },
   { name: 'RiSparkling2Line', style: 'line', domain: 'AI Impact Tab', Icon: RiSparkling2Line },
-  { name: 'RiSparkling2Fill', style: 'fill', domain: 'AI Brief Generated', Icon: RiSparkling2Fill },
+  { name: 'RiSparkling2Fill', style: 'fill', domain: 'AI Generated', Icon: RiSparkling2Fill },
   { name: 'RiAlertLine', style: 'line', domain: 'Orphan Route', Icon: RiAlertLine },
-  { name: 'RiAlertFill', style: 'fill', domain: 'Warning Banner', Icon: RiAlertFill },
   { name: 'RiErrorWarningFill', style: 'fill', domain: 'Critical Risk', Icon: RiErrorWarningFill },
-  { name: 'RiCheckboxCircleFill', style: 'fill', domain: 'Verified / Ready', Icon: RiCheckboxCircleFill },
-  { name: 'RiLoopLeftLine', style: 'line', domain: 'Circular Cycle', Icon: RiLoopLeftLine },
-  { name: 'RiGitCommitLine', style: 'line', domain: 'Dead Code Symbol', Icon: RiGitCommitLine },
-  { name: 'RiFileCopyLine', style: 'line', domain: 'Copy Checklist', Icon: RiFileCopyLine },
-  { name: 'RiTerminalBoxLine', style: 'line', domain: 'API Telemetry', Icon: RiTerminalBoxLine },
-  { name: 'RiShieldCheckFill', style: 'fill', domain: 'Webhook Verified', Icon: RiShieldCheckFill },
-  { name: 'RiPulseLine', style: 'line', domain: 'Health & Latency', Icon: RiPulseLine },
+  { name: 'RiCheckboxCircleFill', style: 'fill', domain: 'Verified', Icon: RiCheckboxCircleFill },
+  { name: 'RiLoopLeftLine', style: 'line', domain: 'Import Cycle', Icon: RiLoopLeftLine },
+  { name: 'RiGitCommitLine', style: 'line', domain: 'Dead Symbol', Icon: RiGitCommitLine },
+  { name: 'RiFileCopyLine', style: 'line', domain: 'Copy Markdown', Icon: RiFileCopyLine },
+  { name: 'RiTerminalBoxLine', style: 'line', domain: 'Telemetry', Icon: RiTerminalBoxLine },
+  { name: 'RiShieldCheckFill', style: 'fill', domain: 'Webhook Valid', Icon: RiShieldCheckFill },
+  { name: 'RiPulseLine', style: 'line', domain: 'Latency', Icon: RiPulseLine },
   { name: 'RiBugLine', style: 'line', domain: 'Diagnostics', Icon: RiBugLine },
-  { name: 'RiCpuLine', style: 'line', domain: 'AST Worker', Icon: RiCpuLine },
+  { name: 'RiCpuLine', style: 'line', domain: 'AST Parser', Icon: RiCpuLine },
+  { name: 'RiLock2Fill', style: 'fill', domain: 'Locked Token', Icon: RiLock2Fill },
 ];
 
 const NAV_SECTIONS = [
-  { id: 'palette', label: 'Color Palette', Icon: RiPaletteLine },
-  { id: 'surfaces', label: 'Surfaces & Radii', Icon: RiStackLine },
-  { id: 'typography', label: 'Typography', Icon: RiFontSize },
-  { id: 'icons', label: 'Remix Icons', Icon: RiApps2Line },
-  { id: 'components', label: 'UI Primitives', Icon: RiLayoutGridLine },
-  { id: 'patterns', label: 'RepoGraph Patterns', Icon: RiCompass3Line },
+  { id: 'palette', label: 'Color Palette' },
+  { id: 'surfaces', label: 'Surfaces & Ink' },
+  { id: 'typography', label: 'Typography' },
+  { id: 'icons', label: 'Remix Icons' },
+  { id: 'components', label: 'UI Primitives' },
+  { id: 'blueprint', label: 'Workspace Blueprint' },
 ];
 
 const SAMPLE_CODE_LINES = [
@@ -139,72 +127,82 @@ const SAMPLE_CODE_LINES = [
   { no: 21, text: 'async def get_invoice(invoice_id: str):', highlight: false },
 ];
 
-function ScaleRamp({
+function ContinuousScaleStrip({
   title,
-  subtitle,
+  note,
   steps,
   copiedKey,
   onCopy,
 }: {
   title: string;
-  subtitle: string;
+  note: string;
   steps: ScaleStep[];
   copiedKey: string | null;
   onCopy: (key: string, value: string) => void;
 }) {
+  const [hovered, setHovered] = useState<ScaleStep | null>(null);
+
   return (
     <div className="space-y-2.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-sm font-bold text-ink-primary">{title}</h3>
-        <span className="text-xs text-ink-muted">{subtitle}</span>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex items-baseline gap-3">
+          <h3 className="text-[13px] font-semibold text-ink-primary">{title}</h3>
+          <span className="text-xs text-ink-muted">{note}</span>
+        </div>
+        <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+          {hovered ? `${hovered.token}  ${hovered.hex}` : 'Click any step to copy hex'}
+        </span>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-11 gap-1.5">
+
+      <div className="grid grid-cols-10 sm:grid-cols-11 rounded-[8px] overflow-hidden border border-border-hairline">
         {steps.map((s) => {
           const isCopied = copiedKey === s.token;
           return (
             <button
               key={s.token}
               type="button"
+              onMouseEnter={() => setHovered(s)}
+              onMouseLeave={() => setHovered(null)}
               onClick={() => onCopy(s.token, s.hex)}
-              title={`Copy ${s.hex} (${s.token})`}
-              className="group text-left rounded-[var(--radius-sm)] overflow-hidden border border-border-subtle hover:border-border-strong transition-all cursor-pointer bg-shell"
+              title={`${s.token} (${s.hex})`}
+              className="group relative h-11 flex items-center justify-center transition-opacity hover:opacity-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cobalt-400"
+              style={{ backgroundColor: s.hex }}
             >
-              <div
-                className="h-12 w-full relative flex items-start justify-between p-1.5"
-                style={{ backgroundColor: s.hex }}
-              >
-                {s.anchor && (
-                  <span
-                    className={`px-1 py-0.5 rounded-[3px] text-[9px] font-bold uppercase tracking-wider ${
-                      s.darkText
-                        ? 'bg-navy-950/20 text-navy-950'
-                        : 'bg-navy-50/20 text-navy-50'
-                    }`}
-                  >
-                    Anchor
-                  </span>
-                )}
-              </div>
-              <div className="px-2 py-1.5 bg-shell">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-bold text-ink-primary tabular-nums">
-                    {s.step}
-                  </span>
-                  {isCopied && <RiCheckLine className="w-3 h-3 text-signal-400" />}
-                </div>
-                <div className="text-[10px] font-mono text-ink-muted uppercase">
-                  {isCopied ? 'Copied' : s.hex}
-                </div>
-              </div>
+              {isCopied ? (
+                <RiCheckLine
+                  className={`w-3.5 h-3.5 ${s.darkText ? 'text-navy-950' : 'text-navy-50'}`}
+                />
+              ) : s.anchor ? (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    s.darkText ? 'bg-navy-950/70' : 'bg-navy-50/85'
+                  }`}
+                />
+              ) : null}
             </button>
           );
         })}
+      </div>
+
+      <div className="grid grid-cols-10 sm:grid-cols-11 gap-0.5 text-center">
+        {steps.map((s) => (
+          <div key={s.token} className="space-y-0.5">
+            <div
+              className={`font-mono text-[10px] tabular-nums ${
+                s.anchor ? 'text-ink-primary font-semibold' : 'text-ink-muted'
+              }`}
+            >
+              {s.step}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
 }
 
 export function DesignSystemPage() {
+  const [activeSection, setActiveSection] = useState<string>('palette');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [iconFilter, setIconFilter] = useState<'all' | 'line' | 'fill'>('all');
   const [iconQuery, setIconQuery] = useState('');
@@ -212,9 +210,30 @@ export function DesignSystemPage() {
   const [layoutMode, setLayoutMode] = useState<'hierarchical' | 'force'>('hierarchical');
   const [depth, setDepth] = useState<number>(3);
   const [inspectorTab, setInspectorTab] = useState<'code' | 'ai'>('code');
+  const [blueprintTab, setBlueprintTab] = useState<'code' | 'ai'>('code');
   const [activeRepoFilter, setActiveRepoFilter] = useState<string>('all');
   const [demoLoading, setDemoLoading] = useState(false);
   const [showBanner, setShowBanner] = useState(true);
+
+  useEffect(() => {
+    const ids = NAV_SECTIONS.map((s) => s.id);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]?.target.id) {
+          setActiveSection(visible[0].target.id);
+        }
+      },
+      { rootMargin: '-15% 0px -65% 0px', threshold: 0 }
+    );
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, []);
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -247,10 +266,14 @@ export function DesignSystemPage() {
 
   const copyCssSnippet = () => {
     const css = `:root {
-  --color-navy-950: #070D21; /* Abyss */
-  --color-navy-800: #0F1B43; /* Midnight Navy */
-  --color-signal-500: #389440; /* Signal Green */
-  --color-cobalt-600: #121192; /* Royal Cobalt */
+  --color-canvas: #070D21;
+  --color-surface: #0F1B43;
+  --color-signal-500: #389440;
+  --color-cobalt-600: #121192;
+  --color-ink-primary: #F5F7FA;
+  --color-ink-secondary: #AEB6C8;
+  --color-ink-muted: #6E7891;
+  --color-border-hairline: rgba(232, 238, 252, 0.07);
   --font-sans: 'Plus Jakarta Sans', sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
 }`;
@@ -262,158 +285,157 @@ export function DesignSystemPage() {
       id="design-system-page"
       className="min-h-screen w-full bg-canvas text-ink-primary flex"
     >
-      {/* Persistent Left Design System Navigation Rail */}
-      <aside className="hidden lg:flex w-[248px] shrink-0 sticky top-0 h-screen flex-col border-r border-border-subtle bg-shell">
-        <div className="px-5 py-5 border-b border-border-subtle">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-[var(--radius-md)] bg-cobalt-600 border border-cobalt-400/50 flex items-center justify-center text-navy-50 shadow-[var(--shadow-button)] relative">
-              <RiGitRepositoryCommitsFill className="w-5 h-5" />
-              <span className="w-2.5 h-2.5 rounded-full bg-signal-400 border-2 border-shell absolute -bottom-0.5 -right-0.5" />
+      {/* Quiet Left Navigation Rail */}
+      <aside className="hidden lg:flex w-[224px] shrink-0 sticky top-0 h-screen flex-col border-r border-border-hairline bg-canvas">
+        <div className="px-6 pt-7 pb-6">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-[7px] bg-cobalt-600 border border-cobalt-400/40 flex items-center justify-center text-navy-50 relative">
+              <RiGitRepositoryCommitsFill className="w-4 h-4" />
+              <span className="w-2 h-2 rounded-full bg-signal-400 ring-2 ring-canvas absolute -bottom-0.5 -right-0.5" />
             </div>
             <div>
-              <div className="text-sm font-extrabold tracking-[-0.02em] text-ink-primary">
+              <div className="text-[13px] font-bold tracking-[-0.02em] text-ink-primary leading-tight">
                 RepoGraph
               </div>
-              <div className="text-[11px] font-mono text-ink-muted">
-                Design System v2.0
+              <div className="text-[11px] font-mono text-ink-muted leading-tight mt-0.5">
+                Design System
               </div>
             </div>
           </div>
         </div>
 
-        <nav aria-label="Design System Sections" className="flex-1 p-3 space-y-1 overflow-y-auto">
-          <div className="px-2.5 pt-1 pb-2 text-[10px] font-bold uppercase tracking-[0.09em] text-ink-muted">
-            Foundations &amp; Patterns
-          </div>
-          {NAV_SECTIONS.map(({ id, label, Icon }) => (
-            <a
-              key={id}
-              href={`#${id}`}
-              className="flex items-center justify-between px-2.5 py-2 rounded-[var(--radius-sm)] text-[13px] font-medium text-ink-secondary hover:text-ink-primary hover:bg-surface transition-colors"
-            >
-              <span className="flex items-center gap-2.5">
-                <Icon className="w-4 h-4 text-cobalt-300" />
+        <nav aria-label="Design System Sections" className="flex-1 px-4 space-y-0.5 overflow-y-auto">
+          {NAV_SECTIONS.map(({ id, label }) => {
+            const active = activeSection === id;
+            return (
+              <a
+                key={id}
+                href={`#${id}`}
+                onClick={() => setActiveSection(id)}
+                className={`flex items-center px-3 py-1.5 rounded-[var(--radius-sm)] text-[13px] transition-colors relative ${
+                  active
+                    ? 'text-ink-primary font-medium bg-cobalt-600/18'
+                    : 'text-ink-muted hover:text-ink-primary hover:bg-navy-50/[0.03]'
+                }`}
+              >
+                {active && (
+                  <span
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-cobalt-400"
+                    aria-hidden="true"
+                  />
+                )}
                 <span>{label}</span>
-              </span>
-              <RiArrowRightSLine className="w-3.5 h-3.5 text-navy-400" />
-            </a>
-          ))}
+              </a>
+            );
+          })}
         </nav>
 
-        <div className="p-4 border-t border-border-subtle space-y-2.5">
-          <div className="grid grid-cols-4 gap-1.5">
-            {CORE_PALETTE.map((swatch) => (
-              <div
-                key={swatch.id}
-                title={`${swatch.name} (${swatch.hex})`}
-                className="h-5 rounded-[4px] border border-navy-50/15"
-                style={{ backgroundColor: swatch.hex }}
-              />
-            ))}
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            className="w-full"
-            leadingIcon={<RiArrowLeftLine className="w-3.5 h-3.5" />}
-            onClick={navigateHome}
+        <div className="p-4 border-t border-border-hairline space-y-1">
+          <button
+            id="rail-copy-tokens-btn"
+            type="button"
+            onClick={copyCssSnippet}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs text-ink-muted hover:text-ink-primary hover:bg-navy-50/[0.04] transition-colors cursor-pointer"
           >
-            Back to Explorer
-          </Button>
+            {copiedKey === 'css-tokens' ? (
+              <RiCheckLine className="w-3.5 h-3.5 text-signal-400" />
+            ) : (
+              <RiFileCopyLine className="w-3.5 h-3.5" />
+            )}
+            <span>{copiedKey === 'css-tokens' ? 'Tokens copied' : 'Copy CSS tokens'}</span>
+          </button>
+          <button
+            id="rail-back-explorer-btn"
+            type="button"
+            onClick={navigateHome}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] text-xs text-ink-muted hover:text-ink-primary hover:bg-navy-50/[0.04] transition-colors cursor-pointer"
+          >
+            <RiArrowLeftLine className="w-3.5 h-3.5" />
+            <span>Back to Explorer</span>
+          </button>
         </div>
       </aside>
 
-      {/* Main Scrollable Showcase */}
+      {/* Main Editorial Showcase */}
       <main className="flex-1 min-w-0">
-        {/* Top Sticky Utility Bar */}
-        <header className="sticky top-0 z-30 h-14 px-6 lg:px-10 border-b border-border-subtle bg-shell/95 backdrop-blur-md flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="lg:hidden inline-flex items-center justify-center w-7 h-7 rounded-[var(--radius-sm)] bg-cobalt-600 text-navy-50">
-              <RiGitRepositoryCommitsFill className="w-4 h-4" />
-            </span>
-            <div className="flex items-center gap-2 text-xs font-mono text-ink-muted truncate">
-              <span className="text-ink-primary font-semibold">repograph</span>
-              <span>/</span>
-              <span className="text-signal-300">/design</span>
-              <span className="hidden sm:inline text-navy-400">•</span>
-              <span className="hidden sm:inline">Plus Jakarta Sans + Remix Icons</span>
-            </div>
-          </div>
-
+        {/* Mobile Header (desktop relies on quiet left rail) */}
+        <header className="lg:hidden sticky top-0 z-30 h-13 px-5 border-b border-border-hairline bg-canvas/90 backdrop-blur-md flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Button
-              id="copy-css-tokens-btn"
-              variant="secondary"
-              size="sm"
-              leadingIcon={
-                copiedKey === 'css-tokens' ? (
-                  <RiCheckLine className="w-3.5 h-3.5 text-signal-400" />
-                ) : (
-                  <RiFileCopyLine className="w-3.5 h-3.5" />
-                )
-              }
-              onClick={copyCssSnippet}
-            >
-              {copiedKey === 'css-tokens' ? 'Tokens Copied' : 'Copy CSS Tokens'}
-            </Button>
-            <Button
-              id="back-to-explorer-btn"
-              variant="primary"
-              size="sm"
-              leadingIcon={<RiNodeTree className="w-3.5 h-3.5" />}
-              onClick={navigateHome}
-            >
-              Open Explorer
-            </Button>
+            <span className="w-6 h-6 rounded-[6px] bg-cobalt-600 text-navy-50 inline-flex items-center justify-center">
+              <RiGitRepositoryCommitsFill className="w-3.5 h-3.5" />
+            </span>
+            <span className="text-xs font-semibold text-ink-primary">RepoGraph / Design</span>
           </div>
+          <Button size="xs" variant="outline" onClick={navigateHome}>
+            Explorer
+          </Button>
         </header>
 
-        <div className="max-w-[1140px] mx-auto px-6 lg:px-10 py-10 space-y-14">
-          {/* Page Hero */}
-          <section className="space-y-4 border-b border-border-subtle pb-10">
-            <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-signal-400">
-              RepoGraph Visual Language &amp; Component Specification
-            </div>
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-              <div className="space-y-3 max-w-2xl">
-                <h1 className="text-3xl sm:text-4xl font-extrabold tracking-[-0.025em] leading-[1.12] text-ink-primary">
-                  Design System
-                </h1>
-                <p className="text-sm sm:text-[15px] text-ink-secondary leading-relaxed">
-                  Canonical dark-first architecture built strictly on{' '}
-                  <span className="font-mono text-ink-primary">#0F1B43</span> Midnight Navy,{' '}
-                  <span className="font-mono text-ink-primary">#070D21</span> Abyss,{' '}
-                  <span className="font-mono text-signal-300">#389440</span> Signal Green, and{' '}
-                  <span className="font-mono text-cobalt-200">#121192</span> Royal Cobalt — paired
-                  with <strong className="text-ink-primary">Plus Jakarta Sans</strong> typography
-                  and <strong className="text-ink-primary">Remix Icons</strong>.
-                </p>
+        <div className="max-w-[1040px] mx-auto px-6 sm:px-10 lg:px-14 py-12 lg:py-16 space-y-20">
+          {/* HERO */}
+          <header className="space-y-5 pb-12 border-b border-border-hairline">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-ink-muted">
+                RepoGraph / Visual Foundation v2.0
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  id="copy-css-tokens-btn"
+                  variant="outline"
+                  size="sm"
+                  leadingIcon={
+                    copiedKey === 'css-tokens' ? (
+                      <RiCheckLine className="w-3.5 h-3.5 text-signal-400" />
+                    ) : (
+                      <RiFileCopyLine className="w-3.5 h-3.5" />
+                    )
+                  }
+                  onClick={copyCssSnippet}
+                >
+                  {copiedKey === 'css-tokens' ? 'Copied' : 'Copy CSS Tokens'}
+                </Button>
+                <Button
+                  id="open-explorer-btn"
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon={<RiNodeTree className="w-3.5 h-3.5" />}
+                  onClick={navigateHome}
+                >
+                  Open Explorer
+                </Button>
               </div>
-              <div className="grid grid-cols-3 gap-2.5 shrink-0">
-                <MetricTile label="Anchors" value="4" tone="cobalt" />
-                <MetricTile label="Typeface" value="Jakarta" tone="default" />
-                <MetricTile label="Icon Set" value="Remix" tone="signal" />
-              </div>
             </div>
-          </section>
 
-          {/* SECTION 1: COLOR PALETTE */}
-          <section id="palette" className="scroll-mt-20 space-y-8">
-            <div className="space-y-1">
-              <div className="text-[11px] font-bold uppercase tracking-[0.09em] text-cobalt-300">
-                01 / Color Foundations
-              </div>
-              <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink-primary">
-                Locked Brand Palette &amp; Tonal Scales
+            <div className="space-y-3 max-w-2xl">
+              <h1 className="text-3xl sm:text-[40px] font-bold tracking-[-0.03em] leading-[1.1] text-ink-primary">
+                Design System
+              </h1>
+              <p className="text-[15px] text-ink-secondary leading-[1.6]">
+                Quiet dark-first visual architecture anchored on{' '}
+                <code className="text-ink-primary text-[13px]">#070D21</code> Abyss and{' '}
+                <code className="text-ink-primary text-[13px]">#0F1B43</code> Midnight Navy, paired
+                with desaturated hairline rules, <strong className="font-semibold text-ink-primary">Plus Jakarta Sans</strong>, and{' '}
+                <strong className="font-semibold text-ink-primary">Remix Icons</strong>. Signal Green
+                leads primary actions; Royal Cobalt provides subtle brand and focus emphasis.
+              </p>
+            </div>
+          </header>
+
+          {/* 01 / COLOR PALETTE */}
+          <section id="palette" className="scroll-mt-10 space-y-10">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-ink-muted">01</div>
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-ink-primary">
+                Color Palette &amp; Restraint Budget
               </h2>
-              <p className="text-sm text-ink-muted">
-                Click any swatch or tonal step to copy its exact hex value. All surfaces, interactive
-                controls, and graph states derive directly from these four anchors.
+              <p className="text-sm text-ink-secondary max-w-2xl">
+                Ninety percent of the viewport stays in Abyss and Midnight Navy with desaturated
+                neutral ink. Signal Green and Royal Cobalt stay scarce so focal points hold weight.
               </p>
             </div>
 
-            {/* 4 Hero Anchor Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* 4 Clean Monolith Anchor Swatches (no heavy outer box-in-box) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {CORE_PALETTE.map((swatch) => {
                 const isCopied = copiedKey === swatch.id;
                 return (
@@ -421,17 +443,17 @@ export function DesignSystemPage() {
                     key={swatch.id}
                     type="button"
                     onClick={() => handleCopy(swatch.id, swatch.hex)}
-                    className="group text-left rounded-[var(--radius-lg)] overflow-hidden border border-border-subtle hover:border-border-strong bg-shell transition-all cursor-pointer shadow-[var(--shadow-panel)] flex flex-col"
+                    className="group text-left flex flex-col gap-3 cursor-pointer focus-visible:outline-none"
                   >
                     <div
-                      className="h-44 p-4 flex flex-col justify-between relative"
+                      className="h-40 w-full rounded-[12px] p-4 flex flex-col justify-between border border-navy-50/12 group-hover:border-navy-50/25 transition-colors shadow-[var(--shadow-panel)]"
                       style={{ backgroundColor: swatch.hex }}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded-[var(--radius-xs)] bg-navy-950/35 text-navy-50 text-[10px] font-mono font-semibold backdrop-blur-xs">
-                          {swatch.contrastLabel}
+                        <span className="font-mono text-[10px] text-navy-50/75">
+                          {swatch.budget}
                         </span>
-                        <span className="w-7 h-7 rounded-[var(--radius-sm)] bg-navy-950/30 text-navy-50 flex items-center justify-center">
+                        <span className="text-navy-50/70">
                           {swatch.locked ? (
                             <RiLock2Fill className="w-3.5 h-3.5" />
                           ) : (
@@ -440,358 +462,282 @@ export function DesignSystemPage() {
                         </span>
                       </div>
 
-                      <div>
-                        <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-navy-50/75">
-                          Hex
-                        </div>
-                        <div className="mt-0.5 flex items-center justify-between">
-                          <span className="text-xl font-extrabold font-mono tracking-tight text-navy-50">
+                      <div className="flex items-end justify-between gap-2">
+                        <div>
+                          <div className="font-mono text-base font-semibold tracking-tight text-navy-50">
                             {swatch.hex}
-                          </span>
-                          <span className="text-[11px] font-semibold text-navy-50/90 inline-flex items-center gap-1">
-                            {isCopied ? (
-                              <>
-                                <RiCheckLine className="w-3.5 h-3.5" />
-                                Copied
-                              </>
-                            ) : (
-                              <RiFileCopyLine className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 transition-opacity" />
-                            )}
-                          </span>
+                          </div>
+                          <div className="font-mono text-[10px] text-navy-50/60 mt-0.5">
+                            {swatch.contrastLabel}
+                          </div>
                         </div>
+                        <span className="text-navy-50/75 group-hover:text-navy-50 transition-colors">
+                          {isCopied ? (
+                            <RiCheckLine className="w-4 h-4" />
+                          ) : (
+                            <RiFileCopyLine className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100" />
+                          )}
+                        </span>
                       </div>
                     </div>
 
-                    <div className="p-4 flex-1 flex flex-col justify-between gap-2.5 bg-surface">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-ink-primary">{swatch.name}</span>
-                          <span className="text-[10px] font-mono text-ink-muted">
-                            {swatch.role}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-xs text-ink-secondary leading-relaxed">
-                          {swatch.usage}
-                        </p>
+                    <div className="px-0.5 space-y-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[13px] font-semibold text-ink-primary">
+                          {swatch.name}
+                        </span>
+                        <span className="font-mono text-[11px] text-ink-muted">{swatch.role}</span>
                       </div>
-                      <div className="pt-2 border-t border-border-subtle flex items-center justify-between text-[10px] font-mono text-ink-muted">
-                        <span>{swatch.token}</span>
-                        <span>{swatch.rgb}</span>
-                      </div>
+                      <p className="text-xs text-ink-muted leading-relaxed">{swatch.usage}</p>
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {/* Derived Tonal Ramps */}
-            <Card className="p-5 space-y-6">
-              <ScaleRamp
-                title="Midnight & Abyss Navy Scale"
-                subtitle="Surfaces, chrome, borders, and crisp ink hierarchy"
+            {/* Seamless Continuous Tonal Strips */}
+            <div className="pt-4 border-t border-border-hairline space-y-7">
+              <ContinuousScaleStrip
+                title="Abyss & Midnight Scale"
+                note="Surfaces, chrome, and desaturated cool-slate ink"
                 steps={NAVY_SCALE}
                 copiedKey={copiedKey}
                 onCopy={handleCopy}
               />
-              <ScaleRamp
+              <ContinuousScaleStrip
                 title="Signal Green Scale"
-                subtitle="Primary CTAs, ready status, active focus, positive validation"
+                note="Primary CTA, verified ready status, code target highlight"
                 steps={SIGNAL_SCALE}
                 copiedKey={copiedKey}
                 onCopy={handleCopy}
               />
-              <ScaleRamp
+              <ContinuousScaleStrip
                 title="Royal Cobalt Scale"
-                subtitle="Brand mark, secondary CTAs, focus rings, interactive emphasis"
+                note="Brand mark, AI secondary CTA, translucent tints, focus rings"
                 steps={COBALT_SCALE}
                 copiedKey={copiedKey}
                 onCopy={handleCopy}
               />
-            </Card>
+            </div>
 
-            {/* Semantic Diagnostic Accents */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {SEMANTIC_ACCENTS.map((accent) => (
-                <Card key={accent.token} className="p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className="w-8 h-8 rounded-[var(--radius-sm)] border border-navy-50/15 shrink-0"
-                        style={{ backgroundColor: accent.hex }}
-                      />
-                      <div>
-                        <div className="text-sm font-bold text-ink-primary">{accent.name}</div>
-                        <div className="text-[11px] text-ink-muted">{accent.role}</div>
+            {/* Semantic Diagnostic Accents — clean hairline-divided columns */}
+            <div className="pt-4 border-t border-border-hairline">
+              <div className="text-xs font-medium text-ink-muted mb-4">
+                Semantic Diagnostic &amp; Graph Accents
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-border-hairline">
+                {SEMANTIC_ACCENTS.map((accent) => (
+                  <div
+                    key={accent.token}
+                    className="py-4 md:py-0 md:px-6 first:pt-0 first:md:pl-0 last:pb-0 last:md:pr-0 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: accent.hex }}
+                        />
+                        <span className="text-[13px] font-semibold text-ink-primary">
+                          {accent.name}
+                        </span>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(accent.token, accent.hex)}
+                        className="font-mono text-[11px] text-ink-muted hover:text-ink-primary transition-colors cursor-pointer"
+                      >
+                        {copiedKey === accent.token ? 'Copied' : accent.hex}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(accent.token, accent.hex)}
-                      className="px-2 py-1 rounded-[var(--radius-xs)] bg-canvas border border-border-subtle text-[11px] font-mono text-ink-secondary hover:text-ink-primary cursor-pointer"
-                    >
-                      {copiedKey === accent.token ? 'Copied' : accent.hex}
-                    </button>
+                    <div className="text-[11px] text-ink-secondary">{accent.role}</div>
+                    <p className="text-xs text-ink-muted leading-relaxed">{accent.usage}</p>
                   </div>
-                  <p className="text-xs text-ink-secondary leading-relaxed">{accent.usage}</p>
-                  <div className="grid grid-cols-3 gap-1.5 pt-1 text-[10px] font-mono">
-                    <div
-                      className="px-2 py-1 rounded-[var(--radius-xs)] text-center text-navy-50"
-                      style={{ backgroundColor: accent.surfaceHex }}
-                    >
-                      Tint
-                    </div>
-                    <div
-                      className="px-2 py-1 rounded-[var(--radius-xs)] text-center text-navy-950 font-semibold"
-                      style={{ backgroundColor: accent.solidHex }}
-                    >
-                      Solid
-                    </div>
-                    <div
-                      className="px-2 py-1 rounded-[var(--radius-xs)] text-center text-navy-950 font-semibold"
-                      style={{ backgroundColor: accent.hex }}
-                    >
-                      Text/Edge
-                    </div>
-                  </div>
-                </Card>
-              ))}
+                ))}
+              </div>
             </div>
           </section>
 
-          {/* SECTION 2: SURFACES, ELEVATION & GEOMETRY */}
-          <section id="surfaces" className="scroll-mt-20 space-y-6">
-            <div className="space-y-1">
-              <div className="text-[11px] font-bold uppercase tracking-[0.09em] text-cobalt-300">
-                02 / Surfaces &amp; Geometry
-              </div>
-              <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink-primary">
-                Layered Navy Depth, Borders &amp; Radii
+          {/* 02 / SURFACES & INK */}
+          <section id="surfaces" className="scroll-mt-10 pt-10 border-t border-border-hairline space-y-8">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-ink-muted">02</div>
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-ink-primary">
+                Surfaces, Ink &amp; Hairline Rules
               </h2>
-              <p className="text-sm text-ink-muted">
-                Elevation is communicated through calibrated midnight-navy luminance steps, subtle
-                top hairline highlights, and deep abyssal shadows — never neon outlines.
+              <p className="text-sm text-ink-secondary max-w-2xl">
+                Five subtle navy luminance steps separate depth without heavy borders. Translucent
+                white hairlines and desaturated silver-slate ink keep chrome quiet.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* 5-Step Seamless Surface Spectrum */}
+            <div className="grid grid-cols-1 sm:grid-cols-5 rounded-[10px] overflow-hidden border border-border-hairline">
               {SURFACE_LAYERS.map((layer) => (
                 <div
                   key={layer.level}
-                  className="rounded-[var(--radius-md)] p-4 flex flex-col justify-between gap-4 min-h-[168px]"
-                  style={{
-                    backgroundColor: layer.hex,
-                    border: `1px solid ${layer.border}`,
-                    boxShadow: 'inset 0 1px 0 rgba(244, 247, 255, 0.05)',
-                  }}
+                  className="p-4 flex flex-col justify-between gap-6 border-b sm:border-b-0 sm:border-r last:border-0 border-border-hairline min-h-[150px]"
+                  style={{ backgroundColor: layer.hex }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-cobalt-200">
-                      {layer.level}
-                    </span>
-                    <span className="text-[11px] font-mono text-ink-muted">{layer.hex}</span>
+                  <div className="flex items-center justify-between font-mono text-[10px] text-ink-muted">
+                    <span>{layer.level}</span>
+                    <span>{layer.hex}</span>
                   </div>
                   <div className="space-y-1">
-                    <div className="text-sm font-bold text-ink-primary">{layer.name}</div>
-                    <p className="text-xs text-ink-secondary leading-relaxed">
-                      {layer.description}
-                    </p>
+                    <div className="text-[13px] font-semibold text-ink-primary">{layer.name}</div>
+                    <p className="text-[11px] text-ink-muted leading-relaxed">{layer.usage}</p>
                   </div>
-                  <div className="text-[11px] font-mono text-signal-300">{layer.token}</div>
                 </div>
               ))}
             </div>
 
-            <Card className="p-5">
-              <div className="flex flex-wrap items-center justify-between gap-6">
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-ink-primary">Radius &amp; Border Scale</h3>
-                  <p className="text-xs text-ink-muted">
-                    Tight technical radii keep dense architectural workspaces crisp and legible.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-4">
-                  {[
-                    { name: 'xs', px: '4px', cls: 'rounded-[4px]', use: 'Kbd, Inline Code' },
-                    { name: 'sm', px: '6px', cls: 'rounded-[6px]', use: 'Buttons, Inputs' },
-                    { name: 'md', px: '10px', cls: 'rounded-[10px]', use: 'Cards, Panels' },
-                    { name: 'lg', px: '14px', cls: 'rounded-[14px]', use: 'Modals, Overlays' },
-                  ].map((r) => (
-                    <div key={r.name} className="flex items-center gap-3">
-                      <div
-                        className={`w-11 h-11 bg-surface-raised border border-border-strong flex items-center justify-center text-xs font-mono font-semibold text-ink-primary ${r.cls}`}
-                      >
-                        {r.px}
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-ink-primary">radius-{r.name}</div>
-                        <div className="text-[11px] text-ink-muted">{r.use}</div>
-                      </div>
+            {/* Ink & Border Spec Table (flush, no box) */}
+            <div className="divide-y divide-border-hairline border-y border-border-hairline">
+              {INK_AND_BORDERS.map((row) => {
+                const isBorder = row.token.startsWith('border-');
+                return (
+                  <div
+                    key={row.token}
+                    className="py-3 grid grid-cols-1 sm:grid-cols-12 items-center gap-2 sm:gap-4 text-xs"
+                  >
+                    <div className="sm:col-span-3 flex items-center gap-3">
+                      {isBorder ? (
+                        <span
+                          className="w-7 h-5 rounded-[4px] bg-surface-subtle shrink-0"
+                          style={{ border: `1px solid ${row.value}` }}
+                        />
+                      ) : (
+                        <span
+                          className="w-7 h-5 rounded-[4px] border border-border-hairline shrink-0"
+                          style={{ backgroundColor: row.value }}
+                        />
+                      )}
+                      <span className="font-medium text-ink-primary">{row.name}</span>
                     </div>
-                  ))}
-                </div>
-              </div>
-            </Card>
+                    <div className="sm:col-span-3 font-mono text-[11px] text-ink-secondary">
+                      {row.token}
+                    </div>
+                    <div className="sm:col-span-3 font-mono text-[11px] text-ink-muted">
+                      {row.value}
+                    </div>
+                    <div className="sm:col-span-3 text-ink-muted">{row.note}</div>
+                  </div>
+                );
+              })}
+            </div>
           </section>
 
-          {/* SECTION 3: TYPOGRAPHY */}
-          <section id="typography" className="scroll-mt-20 space-y-6">
-            <div className="space-y-1">
-              <div className="text-[11px] font-bold uppercase tracking-[0.09em] text-cobalt-300">
-                03 / Typography
-              </div>
-              <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink-primary">
-                Plus Jakarta Sans &amp; JetBrains Mono
+          {/* 03 / TYPOGRAPHY */}
+          <section id="typography" className="scroll-mt-10 pt-10 border-t border-border-hairline space-y-8">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-ink-muted">03</div>
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-ink-primary">
+                Typography
               </h2>
-              <p className="text-sm text-ink-muted">
-                Self-hosted variable Plus Jakarta Sans drives UI hierarchy with tight negative
-                heading tracking; JetBrains Mono with tabular numerals renders routes, line numbers,
-                and graph telemetry.
+              <p className="text-sm text-ink-secondary max-w-2xl">
+                Plus Jakarta Sans handles all interface copy with tight negative tracking on display
+                and headings. JetBrains Mono with tabular numerals aligns routes, line numbers, and
+                graph latency.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <Card className="p-5 lg:col-span-2 divide-y divide-border-subtle">
-                {[
-                  {
-                    role: 'Display',
-                    spec: '32px / 1.15 • 800 • -0.025em',
-                    sample: 'Cross-Repository Blast Radius',
-                    cls: 'text-[32px] font-extrabold leading-[1.15] tracking-[-0.025em] text-ink-primary',
-                  },
-                  {
-                    role: 'Heading 1',
-                    spec: '24px / 1.20 • 700 • -0.020em',
-                    sample: 'Architectural Diagnostics Overview',
-                    cls: 'text-2xl font-bold leading-[1.2] tracking-[-0.02em] text-ink-primary',
-                  },
-                  {
-                    role: 'Heading 2',
-                    spec: '18px / 1.30 • 700 • -0.015em',
-                    sample: 'Impacted Repositories & Contract Bridges',
-                    cls: 'text-lg font-bold leading-[1.3] tracking-[-0.015em] text-ink-primary',
-                  },
-                  {
-                    role: 'Heading 3',
-                    spec: '15px / 1.35 • 600 • -0.010em',
-                    sample: 'create_invoice • billing-api',
-                    cls: 'text-[15px] font-semibold leading-[1.35] tracking-[-0.01em] text-ink-primary',
-                  },
-                  {
-                    role: 'Body Copy',
-                    spec: '14px / 1.55 • 400 • 0em',
-                    sample:
-                      'Traces N-hop upstream callers and downstream handlers across Python and TypeScript AST boundaries.',
-                    cls: 'text-sm font-normal leading-[1.55] text-ink-secondary',
-                  },
-                  {
-                    role: 'Eyebrow / Micro',
-                    spec: '11px / 1.30 • 700 • +0.08em',
-                    sample: 'ARCHITECTURAL DIAGNOSTICS',
-                    cls: 'text-[11px] font-bold uppercase tracking-[0.08em] text-ink-muted',
-                  },
-                  {
-                    role: 'Code & Telemetry',
-                    spec: '12px / 1.55 • JetBrains Mono • tabular-nums',
-                    sample: 'POST /api/v1/invoices  •  30 nodes  •  24 edges  •  18.4ms',
-                    cls: 'text-xs font-mono tabular-nums text-signal-300',
-                  },
-                ].map((row) => (
-                  <div key={row.role} className="py-4 first:pt-0 last:pb-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span className="font-bold text-cobalt-200">{row.role}</span>
-                      <span className="font-mono text-ink-muted">{row.spec}</span>
-                    </div>
-                    <div className={row.cls}>{row.sample}</div>
+            {/* Flush Editorial Type Scale */}
+            <div className="divide-y divide-border-hairline border-y border-border-hairline">
+              {[
+                {
+                  role: 'Display',
+                  spec: '32 / 1.12 • 700 • -0.03em',
+                  sample: 'Cross-Repository Blast Radius',
+                  cls: 'text-[32px] font-bold leading-[1.12] tracking-[-0.03em] text-ink-primary',
+                },
+                {
+                  role: 'Heading 1',
+                  spec: '22 / 1.25 • 700 • -0.02em',
+                  sample: 'Architectural Diagnostics Overview',
+                  cls: 'text-[22px] font-bold leading-[1.25] tracking-[-0.02em] text-ink-primary',
+                },
+                {
+                  role: 'Heading 2',
+                  spec: '16 / 1.35 • 600 • -0.015em',
+                  sample: 'Impacted Repositories & Contract Bridges',
+                  cls: 'text-base font-semibold leading-[1.35] tracking-[-0.015em] text-ink-primary',
+                },
+                {
+                  role: 'Body',
+                  spec: '14 / 1.60 • 400 • 0em',
+                  sample:
+                    'Traces N-hop upstream callers and downstream handlers across Python and TypeScript AST boundaries.',
+                  cls: 'text-sm font-normal leading-[1.6] text-ink-secondary',
+                },
+                {
+                  role: 'Label / Eyebrow',
+                  spec: '11 / 1.30 • 600 • +0.08em',
+                  sample: 'ARCHITECTURAL DIAGNOSTICS',
+                  cls: 'text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted',
+                },
+                {
+                  role: 'Mono Telemetry',
+                  spec: '12 / 1.50 • JetBrains Mono • tabular-nums',
+                  sample: 'POST /api/v1/invoices   30 nodes   24 edges   14.08ms',
+                  cls: 'text-xs font-mono tabular-nums text-ink-primary',
+                },
+              ].map((row) => (
+                <div
+                  key={row.role}
+                  className="py-5 grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-6 items-baseline"
+                >
+                  <div className="md:col-span-3 space-y-0.5">
+                    <div className="text-xs font-medium text-ink-primary">{row.role}</div>
+                    <div className="font-mono text-[11px] text-ink-muted">{row.spec}</div>
                   </div>
-                ))}
-              </Card>
+                  <div className={`md:col-span-9 ${row.cls}`}>{row.sample}</div>
+                </div>
+              ))}
+            </div>
 
-              <div className="space-y-4">
-                <Card className="p-5 space-y-4">
-                  <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-muted">
-                    Font Weight Specimen
-                  </div>
-                  <div className="text-5xl font-extrabold tracking-[-0.03em] text-ink-primary">
-                    Aa
-                  </div>
-                  <div className="text-xs font-semibold text-cobalt-200">
-                    Plus Jakarta Sans Variable
-                  </div>
-                  <div className="space-y-2 pt-2 border-t border-border-subtle text-sm">
-                    <div className="flex justify-between font-normal text-ink-secondary">
-                      <span>Regular</span>
-                      <span className="font-mono text-xs text-ink-muted">400</span>
-                    </div>
-                    <div className="flex justify-between font-medium text-ink-secondary">
-                      <span>Medium</span>
-                      <span className="font-mono text-xs text-ink-muted">500</span>
-                    </div>
-                    <div className="flex justify-between font-semibold text-ink-primary">
-                      <span>SemiBold</span>
-                      <span className="font-mono text-xs text-ink-muted">600</span>
-                    </div>
-                    <div className="flex justify-between font-bold text-ink-primary">
-                      <span>Bold</span>
-                      <span className="font-mono text-xs text-ink-muted">700</span>
-                    </div>
-                    <div className="flex justify-between font-extrabold text-ink-primary">
-                      <span>ExtraBold</span>
-                      <span className="font-mono text-xs text-ink-muted">800</span>
-                    </div>
-                  </div>
-                </Card>
-
-                <Card variant="canvas" className="p-5 space-y-3">
-                  <div className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-muted">
-                    Tabular Numerals
-                  </div>
-                  <div className="font-mono tabular-nums space-y-1.5 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-ink-muted">Graph BFS</span>
-                      <span className="text-signal-300 font-semibold">14.08 ms</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-ink-muted">Indexed Nodes</span>
-                      <span className="text-ink-primary font-semibold">12,480</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-ink-muted">API Bridges</span>
-                      <span className="text-bridge-300 font-semibold">05</span>
-                    </div>
-                  </div>
-                </Card>
-              </div>
+            {/* Quiet Weight Row */}
+            <div className="flex flex-wrap items-center justify-between gap-6 text-sm">
+              {[
+                { label: 'Regular', weight: '400', cls: 'font-normal text-ink-secondary' },
+                { label: 'Medium', weight: '500', cls: 'font-medium text-ink-secondary' },
+                { label: 'SemiBold', weight: '600', cls: 'font-semibold text-ink-primary' },
+                { label: 'Bold', weight: '700', cls: 'font-bold text-ink-primary' },
+                { label: 'ExtraBold', weight: '800', cls: 'font-extrabold text-ink-primary' },
+              ].map((w) => (
+                <div key={w.weight} className="flex items-baseline gap-2.5">
+                  <span className={`text-lg ${w.cls}`}>Aa</span>
+                  <span className={`text-xs ${w.cls}`}>{w.label}</span>
+                  <span className="font-mono text-[11px] text-ink-muted">{w.weight}</span>
+                </div>
+              ))}
             </div>
           </section>
 
-          {/* SECTION 4: REMIX ICONS */}
-          <section id="icons" className="scroll-mt-20 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="space-y-1">
-                <div className="text-[11px] font-bold uppercase tracking-[0.09em] text-cobalt-300">
-                  04 / Iconography
-                </div>
-                <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink-primary">
-                  Remix Icons (@remixicon/react)
+          {/* 04 / REMIX ICONS */}
+          <section id="icons" className="scroll-mt-10 pt-10 border-t border-border-hairline space-y-6">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div className="space-y-1.5 max-w-md">
+                <div className="font-mono text-[11px] text-ink-muted">04</div>
+                <h2 className="text-xl font-bold tracking-[-0.02em] text-ink-primary">
+                  Remix Icons
                 </h2>
-                <p className="text-sm text-ink-muted">
-                  Exclusive icon system for RepoGraph. Line icons for 14–18px technical controls;
-                  Fill icons for status signals, active states, and brand marks. Click to copy import.
+                <p className="text-sm text-ink-secondary">
+                  Line icons for controls and navigation; Fill icons for status signals and active
+                  marks. Click any cell to copy its import.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <SearchInput
                   value={iconQuery}
                   onChange={(e) => setIconQuery(e.target.value)}
                   onClear={() => setIconQuery('')}
                   placeholder="Filter icons..."
-                  className="w-48"
+                  className="w-44"
                 />
                 <SegmentedControl
                   value={iconFilter}
                   onChange={setIconFilter}
-                  tone="cobalt"
+                  tone="navy"
                   options={[
                     { value: 'all', label: 'All' },
                     { value: 'line', label: 'Line' },
@@ -801,7 +747,8 @@ export function DesignSystemPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            {/* Single Hairline Matrix (zero individual bordered boxes) */}
+            <div className="rounded-[10px] border border-border-hairline overflow-hidden bg-border-hairline grid grid-cols-2 sm:grid-cols-4 gap-px">
               {filteredIcons.map(({ name, style, domain, Icon }) => {
                 const isCopied = copiedKey === name;
                 return (
@@ -811,23 +758,19 @@ export function DesignSystemPage() {
                     onClick={() =>
                       handleCopy(name, `import { ${name} } from '@remixicon/react';`)
                     }
-                    className="group p-3.5 rounded-[var(--radius-md)] bg-surface hover:bg-surface-raised border border-border-subtle hover:border-border-strong text-left transition-colors cursor-pointer flex items-start gap-3"
+                    className="group bg-canvas hover:bg-surface-subtle px-4 py-4 text-left transition-colors cursor-pointer flex items-center gap-3 focus-visible:outline-none focus-visible:bg-surface"
                   >
-                    <div
-                      className={`w-9 h-9 rounded-[var(--radius-sm)] shrink-0 flex items-center justify-center border ${
+                    <Icon
+                      className={`w-[18px] h-[18px] shrink-0 transition-colors ${
                         style === 'fill'
-                          ? 'bg-cobalt-900/90 border-cobalt-400/40 text-cobalt-200'
-                          : 'bg-canvas border-border-subtle text-ink-primary group-hover:text-signal-300'
+                          ? 'text-cobalt-300 group-hover:text-cobalt-200'
+                          : 'text-ink-secondary group-hover:text-ink-primary'
                       }`}
-                    >
-                      <Icon className="w-4 h-4" />
-                    </div>
+                    />
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-ink-primary truncate">
-                        {domain}
-                      </div>
-                      <div className="mt-0.5 text-[10px] font-mono text-ink-muted truncate">
-                        {isCopied ? 'Import copied!' : name}
+                      <div className="text-xs font-medium text-ink-primary truncate">{domain}</div>
+                      <div className="mt-0.5 font-mono text-[10px] text-ink-muted truncate">
+                        {isCopied ? 'Copied import' : name}
                       </div>
                     </div>
                   </button>
@@ -836,91 +779,69 @@ export function DesignSystemPage() {
             </div>
           </section>
 
-          {/* SECTION 5: INTERACTIVE UI PRIMITIVES */}
-          <section id="components" className="scroll-mt-20 space-y-6">
-            <div className="space-y-1">
-              <div className="text-[11px] font-bold uppercase tracking-[0.09em] text-cobalt-300">
-                05 / UI Primitives
-              </div>
-              <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink-primary">
-                Buttons, Badges, Forms &amp; Controls
+          {/* 05 / INTERACTIVE UI PRIMITIVES */}
+          <section id="components" className="scroll-mt-10 pt-10 border-t border-border-hairline space-y-10">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-ink-muted">05</div>
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-ink-primary">
+                UI Primitives
               </h2>
-              <p className="text-sm text-ink-muted">
-                Live interactive components implemented in{' '}
-                <code className="text-cobalt-200">frontend/src/components/ui/</code> ready for the
-                workspace refactor.
+              <p className="text-sm text-ink-secondary max-w-2xl">
+                Interactive components from <code className="text-ink-primary text-xs">components/ui</code>.
+                One primary green action leads each context; secondary controls recede cleanly into
+                Midnight Navy and hairline outlines.
               </p>
             </div>
 
-            {/* Buttons Card */}
-            <Card>
-              <CardHeader
-                title="Buttons"
-                subtitle="Signal Green for primary creation/confirmation, Royal Cobalt for brand & AI actions, Midnight Raised for secondary toolbar actions."
-                icon={<RiSettings3Line className="w-4 h-4" />}
-              />
-              <div className="p-5 space-y-5">
+            {/* Row 1: Buttons */}
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between">
+                <h3 className="text-[13px] font-semibold text-ink-primary">Buttons</h3>
+                <span className="text-xs text-ink-muted">Hierarchy: Primary → Cobalt → Secondary → Ghost</span>
+              </div>
+              <div className="p-6 rounded-[10px] bg-surface-subtle border border-border-hairline space-y-5">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <Button
-                    variant="primary"
-                    leadingIcon={<RiAddLine className="w-4 h-4" />}
-                  >
+                  <Button variant="primary" leadingIcon={<RiAddLine className="w-4 h-4" />}>
                     Add Repository
                   </Button>
-                  <Button
-                    variant="cobalt"
-                    leadingIcon={<RiSparkling2Fill className="w-4 h-4" />}
-                  >
+                  <Button variant="cobalt" leadingIcon={<RiSparkling2Fill className="w-3.5 h-3.5" />}>
                     Generate AI Brief
                   </Button>
-                  <Button
-                    variant="secondary"
-                    leadingIcon={<RiRefreshLine className="w-4 h-4" />}
-                  >
+                  <Button variant="cobalt-soft">All Repos (2)</Button>
+                  <Button variant="secondary" leadingIcon={<RiRefreshLine className="w-3.5 h-3.5" />}>
                     Re-Index
                   </Button>
-                  <Button
-                    variant="outline"
-                    leadingIcon={<RiRestartLine className="w-4 h-4" />}
-                  >
-                    Reset Overview
+                  <Button variant="outline" leadingIcon={<RiRestartLine className="w-3.5 h-3.5" />}>
+                    Overview
                   </Button>
                   <Button variant="ghost">Cancel</Button>
-                  <Button
-                    variant="danger"
-                    leadingIcon={<RiDeleteBinLine className="w-4 h-4" />}
-                  >
-                    Delete Repo
+                  <Button variant="danger" leadingIcon={<RiDeleteBinLine className="w-3.5 h-3.5" />}>
+                    Remove
                   </Button>
                 </div>
 
-                <div className="pt-4 border-t border-border-subtle flex flex-wrap items-center gap-3">
-                  <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink-muted mr-2">
-                    Sizes &amp; States
+                <div className="pt-4 border-t border-border-hairline flex flex-wrap items-center gap-2.5">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-muted mr-2">
+                    Scale
                   </span>
-                  <Button size="xs" variant="primary">
-                    XS Action
+                  <Button size="xs" variant="secondary">
+                    XS
                   </Button>
-                  <Button size="sm" variant="cobalt">
-                    SM Action
+                  <Button size="sm" variant="secondary">
+                    SM
                   </Button>
                   <Button size="md" variant="secondary">
-                    MD Action
+                    MD
                   </Button>
-                  <Button size="lg" variant="primary">
-                    LG Action
+                  <Button size="lg" variant="secondary">
+                    LG
                   </Button>
-                  <Button
-                    size="icon"
-                    variant="secondary"
-                    aria-label="Fit to screen"
-                    title="Fit to screen"
-                  >
-                    <RiExpandDiagonalLine className="w-4 h-4" />
+                  <Button size="icon" variant="outline" aria-label="Fit to screen">
+                    <RiExpandDiagonalLine className="w-3.5 h-3.5" />
                   </Button>
                   <Button
                     size="sm"
-                    variant="cobalt"
+                    variant="cobalt-soft"
                     loading={demoLoading}
                     onClick={() => {
                       setDemoLoading(true);
@@ -934,31 +855,27 @@ export function DesignSystemPage() {
                   </Button>
                 </div>
               </div>
-            </Card>
+            </div>
 
-            {/* Badges & Statuses */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <Card>
-                <CardHeader
-                  title="Badges, Symbol Tags & Risk Pills"
-                  subtitle="High-contrast status chips calibrated against #0F1B43."
-                />
-                <div className="p-5 space-y-4">
+            {/* Row 2: Badges & Controls */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              <div className="space-y-3">
+                <h3 className="text-[13px] font-semibold text-ink-primary">
+                  Badges &amp; Status Indicators
+                </h3>
+                <div className="p-5 rounded-[10px] bg-surface-subtle border border-border-hairline space-y-5">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="signal" icon={<RiCheckboxCircleFill className="w-3 h-3" />}>
                       Ready
                     </Badge>
-                    <Badge variant="cobalt-solid" icon={<RiSparkling2Fill className="w-3 h-3" />}>
+                    <Badge variant="cobalt" icon={<RiSparkling2Fill className="w-3 h-3" />}>
                       Antigravity AI
-                    </Badge>
-                    <Badge variant="cobalt" mono>
-                      billing-api
                     </Badge>
                     <Badge variant="amber" icon={<RiLinkM className="w-3 h-3" />}>
                       5 Cross-Repo
                     </Badge>
                     <Badge variant="crimson" icon={<RiErrorWarningFill className="w-3 h-3" />}>
-                      Critical Risk
+                      High Risk
                     </Badge>
                     <Badge variant="azure" mono>
                       INHERITS
@@ -977,26 +894,25 @@ export function DesignSystemPage() {
                     </Badge>
                   </div>
 
-                  <div className="pt-3 border-t border-border-subtle flex flex-wrap items-center gap-5">
-                    <StatusDot state="ready" label="Indexed & Ready" />
-                    <StatusDot state="indexing" label="Indexing AST" />
-                    <StatusDot state="failed" label="Clone Failed" />
+                  <div className="pt-4 border-t border-border-hairline flex flex-wrap items-center gap-5">
+                    <StatusDot state="ready" label="Ready" />
+                    <StatusDot state="indexing" label="Indexing" />
+                    <StatusDot state="failed" label="Failed" />
                     <StatusDot state="idle" label="Idle" />
                   </div>
                 </div>
-              </Card>
+              </div>
 
-              <Card>
-                <CardHeader
-                  title="Segmented Controls, Tabs & Slider"
-                  subtitle="Interactive graph direction, layout switcher, depth range, and inspector tabs."
-                />
-                <div className="p-5 space-y-4">
-                  <div className="flex flex-wrap items-center gap-3">
+              <div className="space-y-3">
+                <h3 className="text-[13px] font-semibold text-ink-primary">
+                  Navigation Controls &amp; Depth
+                </h3>
+                <div className="p-5 rounded-[10px] bg-surface-subtle border border-border-hairline space-y-4">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <SegmentedControl
                       value={direction}
                       onChange={setDirection}
-                      tone="signal"
+                      tone="navy"
                       options={[
                         { value: 'upstream', label: 'Upstream' },
                         { value: 'both', label: 'Both' },
@@ -1023,8 +939,8 @@ export function DesignSystemPage() {
                     />
                   </div>
 
-                  <div className="flex items-center gap-3 px-3.5 py-2 rounded-[var(--radius-sm)] bg-shell border border-border-subtle">
-                    <span className="text-xs font-semibold text-ink-secondary">Hop Depth</span>
+                  <div className="flex items-center gap-3 px-3 py-2 rounded-[var(--radius-sm)] bg-canvas border border-border-hairline">
+                    <span className="text-xs text-ink-muted">Hop Depth</span>
                     <input
                       type="range"
                       min={1}
@@ -1033,7 +949,7 @@ export function DesignSystemPage() {
                       onChange={(e) => setDepth(Number(e.target.value))}
                       className="rg-slider flex-1"
                     />
-                    <span className="w-6 text-center font-mono text-xs font-bold tabular-nums text-signal-300">
+                    <span className="w-5 text-right font-mono text-xs font-semibold tabular-nums text-ink-primary">
                       {depth}
                     </span>
                   </div>
@@ -1056,22 +972,19 @@ export function DesignSystemPage() {
                     ]}
                   />
                 </div>
-              </Card>
+              </div>
             </div>
 
-            {/* Form Controls & Alerts */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <Card>
-                <CardHeader
-                  title="Form Inputs & Validation"
-                  subtitle="Recessed Abyss (#070D21) input wells with Cobalt focus rings and semantic validation."
-                />
-                <div className="p-5 space-y-4">
+            {/* Row 3: Form Controls & Left-Accent System Alerts */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+              <div className="space-y-3">
+                <h3 className="text-[13px] font-semibold text-ink-primary">Form Inputs</h3>
+                <div className="p-5 rounded-[10px] bg-surface-subtle border border-border-hairline space-y-4">
                   <div>
                     <FieldLabel htmlFor="ds-search">Global Symbol Search</FieldLabel>
                     <SearchInput
                       id="ds-search"
-                      placeholder="Search functions, routes, components..."
+                      placeholder="Search symbols, routes, files..."
                       shortcut="⌘K"
                     />
                   </div>
@@ -1083,9 +996,9 @@ export function DesignSystemPage() {
                         id="ds-repo"
                         state="success"
                         defaultValue="billing-api"
-                        leadingIcon={<RiGitRepositoryLine className="w-4 h-4 text-signal-400" />}
+                        leadingIcon={<RiGitRepositoryLine className="w-3.5 h-3.5 text-signal-400" />}
                       />
-                      <FieldMessage tone="success">Valid slug format</FieldMessage>
+                      <FieldMessage tone="success">Slug available</FieldMessage>
                     </div>
                     <div>
                       <FieldLabel htmlFor="ds-branch">Default Branch</FieldLabel>
@@ -1106,7 +1019,7 @@ export function DesignSystemPage() {
                       defaultValue="http://invalid-host/repo"
                     />
                     <FieldMessage tone="error">
-                      Must use https://, git@, or file:/// scheme.
+                      Use https://, git@, or file:/// scheme.
                     </FieldMessage>
                   </div>
 
@@ -1117,25 +1030,22 @@ export function DesignSystemPage() {
                     <Textarea
                       id="ds-change"
                       rows={2}
-                      placeholder="e.g. Add required currency field to InvoiceCreate payload..."
+                      placeholder="Describe schema or route modifications for AI analysis..."
                     />
                   </div>
                 </div>
-              </Card>
+              </div>
 
-              <Card>
-                <CardHeader
-                  title="Alert & System Banners"
-                  subtitle="Structured status feedback for webhooks, indexing jobs, and API failures."
-                  action={
-                    !showBanner && (
-                      <Button size="xs" variant="ghost" onClick={() => setShowBanner(true)}>
-                        Restore
-                      </Button>
-                    )
-                  }
-                />
-                <div className="p-5 space-y-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[13px] font-semibold text-ink-primary">System Banners</h3>
+                  {!showBanner && (
+                    <Button size="xs" variant="ghost" onClick={() => setShowBanner(true)}>
+                      Restore dismissed
+                    </Button>
+                  )}
+                </div>
+                <div className="space-y-2.5">
                   <AlertBanner
                     tone="info"
                     title="Cross-Repo Stitcher Active"
@@ -1160,62 +1070,55 @@ export function DesignSystemPage() {
                     />
                   )}
                 </div>
-              </Card>
+              </div>
             </div>
           </section>
 
-          {/* SECTION 6: REPOGRAPH DOMAIN PATTERNS */}
-          <section id="patterns" className="scroll-mt-20 space-y-6 pb-8">
-            <div className="space-y-1">
-              <div className="text-[11px] font-bold uppercase tracking-[0.09em] text-cobalt-300">
-                06 / RepoGraph Domain Patterns
-              </div>
-              <h2 className="text-2xl font-bold tracking-[-0.02em] text-ink-primary">
-                Refactored Workspace Blueprint
+          {/* 06 / UNIFIED WORKSPACE BLUEPRINT */}
+          <section id="blueprint" className="scroll-mt-10 pt-10 border-t border-border-hairline space-y-6 pb-8">
+            <div className="space-y-1.5">
+              <div className="font-mono text-[11px] text-ink-muted">06</div>
+              <h2 className="text-xl font-bold tracking-[-0.02em] text-ink-primary">
+                Workspace Blueprint
               </h2>
-              <p className="text-sm text-ink-muted">
-                Composite previews showing how the new palette, Plus Jakarta Sans, and Remix Icons
-                come together across the Top Navigation, Sidebar, Graph Canvas, and Code/AI
-                Inspector.
+              <p className="text-sm text-ink-secondary max-w-2xl">
+                Unified preview of the refactored RepoGraph explorer: quiet shell chrome, hairline
+                separators, single Signal Green primary action, and live switchable Inspector pane.
               </p>
             </div>
 
-            {/* 6A. Top Nav Bar Preview */}
-            <Card className="overflow-hidden">
-              <div className="px-4 py-2 bg-canvas border-b border-border-subtle text-[11px] font-mono text-ink-muted flex items-center justify-between">
-                <span>Pattern A — Top Navigation Shell</span>
-                <span>h-14 • bg-shell (#0A122E)</span>
-              </div>
-              <div className="h-14 px-4 bg-shell flex items-center justify-between gap-4 overflow-x-auto">
-                <div className="flex items-center gap-4 shrink-0">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-[var(--radius-sm)] bg-cobalt-600 border border-cobalt-400/50 flex items-center justify-center text-navy-50">
-                      <RiGitRepositoryCommitsFill className="w-4 h-4" />
+            {/* Single Unified Application Window Frame */}
+            <div className="rounded-[12px] border border-border-subtle bg-canvas overflow-hidden shadow-[var(--shadow-modal)]">
+              {/* Top Navigation Shell */}
+              <div className="h-13 px-4 bg-shell border-b border-border-hairline flex items-center justify-between gap-3 overflow-x-auto">
+                <div className="flex items-center gap-3.5 shrink-0">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-[7px] bg-cobalt-600 border border-cobalt-400/40 flex items-center justify-center text-navy-50">
+                      <RiGitRepositoryCommitsFill className="w-3.5 h-3.5" />
                     </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-sm font-extrabold tracking-[-0.02em] text-ink-primary">
-                        RepoGraph
-                      </span>
-                      <span className="text-[10px] font-mono text-ink-muted">v2.0</span>
-                    </div>
+                    <span className="text-[13px] font-bold tracking-[-0.02em] text-ink-primary">
+                      RepoGraph
+                    </span>
                   </div>
+
+                  <div className="h-4 w-px bg-border-hairline" />
 
                   <button
                     type="button"
-                    className="flex items-center justify-between gap-3 w-64 px-3 py-1.5 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle hover:border-border-strong text-left transition-colors cursor-pointer"
+                    className="flex items-center justify-between gap-3 w-56 px-2.5 py-1 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle hover:border-border-strong text-left transition-colors cursor-pointer"
                   >
                     <span className="flex items-center gap-2 text-xs text-ink-muted truncate">
-                      <RiSearchLine className="w-3.5 h-3.5 text-cobalt-300 shrink-0" />
-                      <span>Search symbols, routes, files...</span>
+                      <RiSearchLine className="w-3.5 h-3.5 shrink-0" />
+                      <span>Search symbols...</span>
                     </span>
                     <Kbd>⌘K</Kbd>
                   </button>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     {[
-                      { id: 'all', label: 'All Repos (2)', dot: null },
+                      { id: 'all', label: 'All Repos', dot: null },
                       { id: 'billing', label: 'billing-api', dot: '#389440' },
-                      { id: 'portal', label: 'web-portal', dot: '#484CE0' },
+                      { id: 'portal', label: 'web-portal', dot: '#4C51DE' },
                     ].map((pill) => {
                       const active = activeRepoFilter === pill.id;
                       return (
@@ -1223,15 +1126,15 @@ export function DesignSystemPage() {
                           key={pill.id}
                           type="button"
                           onClick={() => setActiveRepoFilter(pill.id)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap border ${
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                             active
-                              ? 'bg-cobalt-600 text-navy-50 border-cobalt-400/50'
-                              : 'text-ink-muted hover:text-ink-primary border-transparent hover:bg-surface'
+                              ? 'bg-cobalt-600/22 text-ink-primary border border-cobalt-400/30'
+                              : 'text-ink-muted hover:text-ink-primary border border-transparent hover:bg-navy-50/[0.04]'
                           }`}
                         >
                           {pill.dot && (
                             <span
-                              className="w-2 h-2 rounded-full"
+                              className="w-1.5 h-1.5 rounded-full"
                               style={{ backgroundColor: pill.dot }}
                             />
                           )}
@@ -1243,534 +1146,429 @@ export function DesignSystemPage() {
                 </div>
 
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="primary"
                   leadingIcon={<RiAddLine className="w-3.5 h-3.5" />}
                 >
                   Add Repository
                 </Button>
               </div>
-            </Card>
 
-            {/* 6B. Sidebar Repo Cards + Graph Canvas Visual Language */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {/* Left Sidebar Card Preview */}
-              <Card className="lg:col-span-4 overflow-hidden flex flex-col">
-                <div className="px-4 py-2 bg-canvas border-b border-border-subtle text-[11px] font-mono text-ink-muted">
-                  Pattern B — Sidebar &amp; Diagnostics
-                </div>
-                <div className="p-3.5 bg-shell flex-1 space-y-3">
-                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">
-                    <span>Repositories</span>
-                    <span className="font-mono tabular-nums">2</span>
+              {/* 3-Pane Explorer Split */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[430px] divide-y lg:divide-y-0 lg:divide-x divide-border-hairline">
+                {/* Left Sidebar Pane */}
+                <div className="lg:col-span-3 bg-shell flex flex-col divide-y divide-border-hairline">
+                  <div className="p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted px-1">
+                      <span>Repositories</span>
+                      <span className="font-mono tabular-nums">2</span>
+                    </div>
+
+                    <div className="space-y-1">
+                      {[
+                        { name: 'billing-api', color: '#389440', meta: '32 nodes · 7 routes' },
+                        { name: 'web-portal', color: '#4C51DE', meta: '15 nodes · 0 routes' },
+                      ].map((repo) => (
+                        <div
+                          key={repo.name}
+                          className="px-2.5 py-2 rounded-[var(--radius-sm)] hover:bg-surface-subtle transition-colors flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: repo.color }}
+                              />
+                              <span className="text-xs font-medium text-ink-primary truncate">
+                                {repo.name}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 pl-4 font-mono text-[10px] tabular-nums text-ink-muted">
+                              {repo.meta}
+                            </div>
+                          </div>
+                          <StatusDot state="ready" />
+                        </div>
+                      ))}
+                    </div>
                   </div>
 
-                  {[
-                    {
-                      name: 'billing-api',
-                      color: '#389440',
-                      nodes: 32,
-                      edges: 18,
-                      routes: 7,
-                      status: 'ready' as const,
-                    },
-                    {
-                      name: 'web-portal',
-                      color: '#484CE0',
-                      nodes: 15,
-                      edges: 20,
-                      routes: 0,
-                      status: 'ready' as const,
-                    },
-                  ].map((repo) => (
-                    <div
-                      key={repo.name}
-                      className="p-3 rounded-[var(--radius-md)] bg-surface border border-border-subtle space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-2.5 h-2.5 rounded-[3px] shrink-0"
-                            style={{ backgroundColor: repo.color }}
-                          />
-                          <span className="text-xs font-bold text-ink-primary truncate">
-                            {repo.name}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <StatusDot state={repo.status} />
-                          <button
-                            type="button"
-                            aria-label={`Re-index ${repo.name}`}
-                            className="p-1 rounded hover:bg-surface-raised text-ink-muted hover:text-ink-primary cursor-pointer"
-                          >
-                            <RiRefreshLine className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Remove ${repo.name}`}
-                            className="p-1 rounded hover:bg-crimson-900 text-ink-muted hover:text-crimson-300 cursor-pointer"
-                          >
-                            <RiDeleteBinLine className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-ink-muted">
-                        <span>{repo.nodes} nodes</span>
-                        <span>{repo.edges} edges</span>
-                        <span>{repo.routes} routes</span>
-                      </div>
+                  <div className="p-3.5 space-y-2.5 flex-1">
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted px-1">
+                      <span>Bridges</span>
+                      <span className="font-mono tabular-nums">5</span>
                     </div>
-                  ))}
 
-                  <div className="pt-2 border-t border-border-subtle space-y-2">
-                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">
-                      Cross-Repo Bridge Item
-                    </div>
-                    <div className="p-3 rounded-[var(--radius-md)] bg-surface hover:bg-surface-raised border border-border-subtle hover:border-border-strong transition-colors cursor-pointer space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-mono font-semibold text-bridge-300">
-                        <RiLinkM className="w-3.5 h-3.5 text-bridge-400 shrink-0" />
-                        <span className="truncate">POST /api/v1/invoices</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 text-xs">
-                        <span className="text-cobalt-200 font-semibold">web-portal</span>
-                        <span className="text-ink-muted">→</span>
-                        <span className="text-signal-300 font-semibold">billing-api</span>
-                      </div>
-                      <div className="text-[10px] font-mono text-ink-muted">
-                        createInvoice → create_invoice
-                      </div>
+                    <div className="space-y-1.5">
+                      {[
+                        {
+                          route: 'POST /api/v1/invoices',
+                          pair: 'createInvoice → create_invoice',
+                          active: true,
+                        },
+                        {
+                          route: 'GET /api/v1/invoices',
+                          pair: 'fetchInvoices → list_invoices',
+                          active: false,
+                        },
+                        {
+                          route: 'POST /api/v1/invoices/:param/pay',
+                          pair: 'payInvoice → pay_invoice',
+                          active: false,
+                        },
+                      ].map((b) => (
+                        <div
+                          key={b.route}
+                          className={`px-2.5 py-2 rounded-[var(--radius-sm)] border transition-colors cursor-pointer ${
+                            b.active
+                              ? 'bg-surface border-border-subtle'
+                              : 'bg-transparent border-transparent hover:bg-surface-subtle'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 font-mono text-[11px] text-bridge-300 truncate">
+                            <RiLinkM className="w-3 h-3 shrink-0 text-bridge-400" />
+                            <span className="truncate">{b.route}</span>
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10px] text-ink-muted truncate">
+                            {b.pair}
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
-              </Card>
 
-              {/* Right Graph Visual Language Preview */}
-              <Card className="lg:col-span-8 overflow-hidden flex flex-col">
-                <div className="px-4 py-2 bg-canvas border-b border-border-subtle text-[11px] font-mono text-ink-muted flex items-center justify-between">
-                  <span>Pattern C — Cytoscape Graph Visual Language</span>
-                  <span>Canvas #070D21 • Cross-Repo Edge #F5B73B</span>
-                </div>
-
-                <div className="relative bg-canvas flex-1 p-5 flex flex-col justify-between gap-6 min-h-[340px]">
-                  {/* Floating Telemetry Pill */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-[var(--radius-sm)] bg-surface/95 border border-border-subtle shadow-[var(--shadow-panel)] text-xs">
-                      <span className="flex items-center gap-1.5 font-bold text-ink-primary">
+                {/* Center Graph Canvas Pane */}
+                <div className="lg:col-span-5 bg-canvas p-4 flex flex-col justify-between gap-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2.5 px-2.5 py-1 rounded-[var(--radius-sm)] bg-surface/90 border border-border-subtle text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-ink-primary">
                         <RiFocus3Fill className="w-3.5 h-3.5 text-bridge-400" />
                         Blast Radius
                       </span>
-                      <span className="flex items-center gap-2.5 font-mono text-[11px] tabular-nums text-ink-muted">
-                        <span>6 nodes</span>
-                        <span>5 edges</span>
-                        <span className="text-bridge-300 font-semibold">1 cross-repo</span>
-                        <span className="text-signal-300">12.4ms</span>
+                      <span className="font-mono text-[10px] tabular-nums text-ink-muted">
+                        6n · 5e · <span className="text-bridge-300">1 bridge</span>
                       </span>
                     </div>
-                    <Badge variant="cobalt" mono>
-                      Depth {depth} • {direction}
-                    </Badge>
+                    <span className="font-mono text-[10px] tabular-nums text-ink-muted">
+                      12.4ms
+                    </span>
                   </div>
 
-                  {/* Crisp Architectural Mini Graph SVG Specimen */}
-                  <div className="w-full overflow-x-auto py-2">
+                  {/* Clean SVG Specimen */}
+                  <div className="w-full py-2">
                     <svg
-                      viewBox="0 0 740 150"
-                      className="w-full min-w-[540px] h-[145px]"
+                      viewBox="0 0 460 175"
+                      className="w-full h-[170px]"
                       role="img"
-                      aria-label="RepoGraph node and cross-repo edge visual specimen"
+                      aria-label="Workspace graph canvas preview"
                     >
                       <defs>
                         <marker
-                          id="arrow-navy"
+                          id="bp-arrow"
                           viewBox="0 0 10 10"
                           refX="8"
                           refY="5"
-                          markerWidth="6"
-                          markerHeight="6"
+                          markerWidth="5.5"
+                          markerHeight="5.5"
                           orient="auto-start-reverse"
                         >
-                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#4A65B5" />
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#4A5B8F" />
                         </marker>
                         <marker
-                          id="arrow-bridge"
+                          id="bp-bridge"
                           viewBox="0 0 10 10"
                           refX="8"
                           refY="5"
-                          markerWidth="6"
-                          markerHeight="6"
+                          markerWidth="5.5"
+                          markerHeight="5.5"
                           orient="auto-start-reverse"
                         >
-                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#F5B73B" />
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#EAB33F" />
                         </marker>
                       </defs>
 
-                      {/* Edges */}
                       <line
-                        x1="78"
-                        y1="68"
-                        x2="178"
-                        y2="68"
-                        stroke="#4A65B5"
-                        strokeWidth="1.8"
-                        markerEnd="url(#arrow-navy)"
+                        x1="62"
+                        y1="82"
+                        x2="132"
+                        y2="82"
+                        stroke="#4A5B8F"
+                        strokeWidth="1.5"
+                        markerEnd="url(#bp-arrow)"
                       />
                       <line
-                        x1="220"
-                        y1="68"
-                        x2="384"
-                        y2="68"
-                        stroke="#F5B73B"
-                        strokeWidth="2.4"
-                        strokeDasharray="7 4"
-                        markerEnd="url(#arrow-bridge)"
+                        x1="168"
+                        y1="82"
+                        x2="262"
+                        y2="82"
+                        stroke="#EAB33F"
+                        strokeWidth="2"
+                        strokeDasharray="6 4"
+                        markerEnd="url(#bp-bridge)"
                       />
                       <line
-                        x1="428"
-                        y1="68"
-                        x2="518"
+                        x1="302"
+                        y1="82"
+                        x2="366"
                         y2="46"
-                        stroke="#4A65B5"
-                        strokeWidth="1.8"
-                        markerEnd="url(#arrow-navy)"
+                        stroke="#4A5B8F"
+                        strokeWidth="1.5"
+                        markerEnd="url(#bp-arrow)"
                       />
                       <line
-                        x1="428"
-                        y1="68"
-                        x2="518"
-                        y2="96"
-                        stroke="#4A65B5"
-                        strokeWidth="1.8"
-                        markerEnd="url(#arrow-navy)"
+                        x1="302"
+                        y1="82"
+                        x2="366"
+                        y2="118"
+                        stroke="#4A5B8F"
+                        strokeWidth="1.5"
+                        markerEnd="url(#bp-arrow)"
                       />
 
-                      {/* Cross-repo route pill */}
                       <rect
-                        x="236"
-                        y="39"
-                        width="134"
-                        height="20"
+                        x="176"
+                        y="56"
+                        width="80"
+                        height="16"
                         rx="4"
                         fill="#0F1B43"
-                        stroke="#D99316"
+                        stroke="rgba(234, 179, 63, 0.4)"
                         strokeWidth="1"
                       />
                       <text
-                        x="303"
-                        y="52"
+                        x="216"
+                        y="67"
                         textAnchor="middle"
-                        fill="#F9CE6F"
-                        fontSize="9"
+                        fill="#F4CC74"
+                        fontSize="7.5"
                         fontFamily="JetBrains Mono Variable, monospace"
-                        fontWeight="600"
                       >
-                        POST /api/v1/invoices
+                        POST /invoices
                       </text>
 
-                      {/* Node 1: UI Component (web-portal) */}
+                      {/* UI Component */}
                       <rect
-                        x="38"
-                        y="48"
-                        width="38"
-                        height="38"
-                        rx="9"
-                        fill="#484CE0"
-                        stroke="#FB923C"
-                        strokeWidth="3"
+                        x="30"
+                        y="66"
+                        width="32"
+                        height="32"
+                        rx="8"
+                        fill="#4C51DE"
+                        stroke="#F2994A"
+                        strokeWidth="2.5"
                       />
                       <text
-                        x="57"
-                        y="104"
+                        x="46"
+                        y="113"
                         textAnchor="middle"
-                        fill="#F4F7FF"
-                        fontSize="11"
-                        fontWeight="600"
+                        fill="#AEB6C8"
+                        fontSize="9.5"
+                        fontWeight="500"
                       >
                         InvoiceList
                       </text>
-                      <text
-                        x="57"
-                        y="118"
-                        textAnchor="middle"
-                        fill="#7E94D4"
-                        fontSize="9"
-                        fontFamily="JetBrains Mono Variable, monospace"
-                      >
-                        Hop 2 • UI
-                      </text>
 
-                      {/* Node 2: Client Function (web-portal) */}
+                      {/* Client fn */}
                       <circle
-                        cx="200"
-                        cy="68"
-                        r="19"
-                        fill="#484CE0"
-                        stroke="#F05B6C"
-                        strokeWidth="3"
+                        cx="150"
+                        cy="82"
+                        r="16"
+                        fill="#4C51DE"
+                        stroke="#E96071"
+                        strokeWidth="2.5"
                       />
                       <text
-                        x="200"
-                        y="104"
+                        x="150"
+                        y="113"
                         textAnchor="middle"
-                        fill="#F4F7FF"
-                        fontSize="11"
+                        fill="#F5F7FA"
+                        fontSize="9.5"
                         fontWeight="600"
                       >
                         createInvoice
                       </text>
-                      <text
-                        x="200"
-                        y="118"
-                        textAnchor="middle"
-                        fill="#F7949F"
-                        fontSize="9"
-                        fontFamily="JetBrains Mono Variable, monospace"
-                      >
-                        Hop 1 • FN
-                      </text>
 
-                      {/* Node 3: Target API Endpoint Hexagon (billing-api) */}
+                      {/* Target API Endpoint */}
                       <polygon
-                        points="406,44 428,56 428,80 406,92 384,80 384,56"
+                        points="282,61 301,71.5 301,92.5 282,103 263,92.5 263,71.5"
                         fill="#389440"
-                        stroke="#F5B73B"
-                        strokeWidth="3.5"
+                        stroke="#EAB33F"
+                        strokeWidth="3"
                       />
                       <text
-                        x="406"
-                        y="110"
+                        x="282"
+                        y="118"
                         textAnchor="middle"
-                        fill="#F4F7FF"
-                        fontSize="11"
+                        fill="#F5F7FA"
+                        fontSize="10"
                         fontWeight="700"
                       >
                         create_invoice
                       </text>
-                      <text
-                        x="406"
-                        y="124"
-                        textAnchor="middle"
-                        fill="#F9CE6F"
-                        fontSize="9"
-                        fontFamily="JetBrains Mono Variable, monospace"
-                      >
-                        Target • API
-                      </text>
 
-                      {/* Node 4: Service Function (billing-api) */}
+                      {/* Downstream 1 */}
                       <circle
-                        cx="542"
-                        cy="40"
-                        r="17"
+                        cx="384"
+                        cy="44"
+                        r="14"
                         fill="#389440"
-                        stroke="#F05B6C"
-                        strokeWidth="2.8"
+                        stroke="#E96071"
+                        strokeWidth="2.2"
                       />
                       <text
-                        x="570"
-                        y="44"
-                        textAnchor="start"
-                        fill="#E0E7FA"
-                        fontSize="11"
-                        fontWeight="600"
+                        x="384"
+                        y="70"
+                        textAnchor="middle"
+                        fill="#AEB6C8"
+                        fontSize="9"
                       >
                         calculate_tax
                       </text>
 
-                      {/* Node 5: Persistence Function (billing-api) */}
+                      {/* Downstream 2 */}
                       <circle
-                        cx="542"
-                        cy="100"
-                        r="17"
+                        cx="384"
+                        cy="120"
+                        r="14"
                         fill="#389440"
-                        stroke="#56B4F9"
-                        strokeWidth="2.8"
+                        stroke="#5BAFEF"
+                        strokeWidth="2.2"
                       />
                       <text
-                        x="570"
-                        y="104"
-                        textAnchor="start"
-                        fill="#E0E7FA"
-                        fontSize="11"
-                        fontWeight="600"
+                        x="384"
+                        y="146"
+                        textAnchor="middle"
+                        fill="#AEB6C8"
+                        fontSize="9"
                       >
-                        create_invoice_record
+                        create_record
                       </text>
                     </svg>
                   </div>
 
-                  {/* Graph Legend & Repo Color Mapping */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-navy-800 text-[11px] font-mono">
-                    <div className="flex flex-wrap items-center gap-3 text-ink-muted">
-                      {BLAST_HOP_TOKENS.map((h) => (
-                        <span key={h.hop} className="inline-flex items-center gap-1.5">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full"
-                            style={{ backgroundColor: h.hex }}
-                          />
-                          <span>{h.hop}</span>
-                        </span>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {GRAPH_REPO_COLORS.slice(0, 4).map((rc) => (
+                  {/* Minimal Bottom Legend */}
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-ink-muted pt-2 border-t border-border-hairline">
+                    {BLAST_HOP_TOKENS.map((h) => (
+                      <span key={h.hop} className="inline-flex items-center gap-1.5">
                         <span
-                          key={rc.name}
-                          title={rc.name}
-                          className="w-3.5 h-3.5 rounded-[3px] border border-navy-50/15"
-                          style={{ backgroundColor: rc.hex }}
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: h.hex }}
                         />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            </div>
-
-            {/* 6C. Code Inspector & AI Impact Brief Split Preview */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Code Inspector Preview */}
-              <Card className="overflow-hidden flex flex-col">
-                <div className="px-4 py-3 bg-surface border-b border-border-subtle flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="signal" mono>
-                        API
-                      </Badge>
-                      <Badge variant="cobalt" mono>
-                        billing-api
-                      </Badge>
-                    </div>
-                    <div className="mt-1 text-sm font-bold text-ink-primary">
-                      create_invoice
-                    </div>
-                    <div className="text-[11px] font-mono text-ink-muted">
-                      app/routes/invoices.py:14-18
-                    </div>
-                  </div>
-                  <Button
-                    size="xs"
-                    variant="primary"
-                    leadingIcon={<RiFocus3Line className="w-3.5 h-3.5" />}
-                  >
-                    Blast Radius
-                  </Button>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 p-3 bg-shell border-b border-border-subtle">
-                  <MetricTile label="Callers" value={2} />
-                  <MetricTile label="Callees" value={2} />
-                  <MetricTile label="Cross-Repo" value={1} tone="amber" />
-                </div>
-
-                <div className="bg-canvas py-2.5 font-mono text-xs leading-[1.6] overflow-x-auto flex-1">
-                  {SAMPLE_CODE_LINES.map((line) => (
-                    <div
-                      key={line.no}
-                      className={`flex px-3 ${
-                        line.highlight
-                          ? 'bg-signal-500/14 border-l-2 border-signal-400'
-                          : 'border-l-2 border-transparent'
-                      }`}
-                    >
-                      <span className="w-8 shrink-0 select-none text-right pr-3 text-navy-400 tabular-nums">
-                        {line.no}
+                        <span>{h.hop}</span>
                       </span>
-                      <span
-                        className={`whitespace-pre ${
-                          line.highlight ? 'text-navy-50' : 'text-ink-muted'
-                        }`}
-                      >
-                        {line.text || ' '}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-
-              {/* AI Impact Brief Preview */}
-              <Card className="overflow-hidden flex flex-col">
-                <div className="px-4 py-3 bg-surface border-b border-border-subtle flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <RiSparkling2Fill className="w-4 h-4 text-cobalt-300" />
-                    <span className="text-sm font-bold text-ink-primary">
-                      AI Impact Brief
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant="crimson" icon={<RiErrorWarningFill className="w-3 h-3" />}>
-                      High Risk
-                    </Badge>
-                    <Badge variant="cobalt-solid" mono>
-                      Antigravity AI
-                    </Badge>
+                    ))}
                   </div>
                 </div>
 
-                <div className="p-4 bg-shell space-y-4 flex-1">
-                  <p className="text-xs text-ink-secondary leading-relaxed">
-                    Modifying <code className="text-ink-primary">POST /api/v1/invoices</code>{' '}
-                    impacts <strong className="text-ink-primary">2 repositories</strong> across 1
-                    cross-repo HTTP bridge (<code className="text-bridge-300">web-portal</code> →{' '}
-                    <code className="text-signal-300">billing-api</code>).
-                  </p>
+                {/* Right Switchable Inspector Pane */}
+                <div className="lg:col-span-4 bg-shell flex flex-col">
+                  <div className="px-4 pt-3 border-b border-border-hairline">
+                    <UnderlineTabs
+                      activeId={blueprintTab}
+                      onChange={setBlueprintTab}
+                      className="border-b-0"
+                      tabs={[
+                        {
+                          id: 'code',
+                          label: 'Symbol & Code',
+                          icon: <RiCodeSSlashLine className="w-3.5 h-3.5" />,
+                        },
+                        {
+                          id: 'ai',
+                          label: 'AI Brief',
+                          icon: <RiSparkling2Line className="w-3.5 h-3.5" />,
+                        },
+                      ]}
+                    />
+                  </div>
 
-                  <div className="space-y-2">
-                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">
-                      Impacted Repositories
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-surface border border-border-subtle flex items-center justify-between text-xs">
-                        <span className="font-semibold text-ink-primary">billing-api</span>
-                        <span className="font-mono text-[11px] tabular-nums text-signal-300">
-                          4 sym • 3 files
-                        </span>
+                  {blueprintTab === 'code' ? (
+                    <div className="flex-1 flex flex-col">
+                      <div className="p-4 border-b border-border-hairline space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="signal" mono>
+                              API
+                            </Badge>
+                            <span className="font-mono text-[11px] text-ink-muted">
+                              billing-api
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] tabular-nums text-ink-muted">
+                            2 in · 2 out · <span className="text-bridge-300">1 x-repo</span>
+                          </span>
+                        </div>
+                        <div className="text-sm font-semibold text-ink-primary">
+                          create_invoice
+                        </div>
+                        <div className="font-mono text-[11px] text-ink-muted">
+                          app/routes/invoices.py:14–18
+                        </div>
                       </div>
-                      <div className="px-3 py-2 rounded-[var(--radius-sm)] bg-surface border border-border-subtle flex items-center justify-between text-xs">
-                        <span className="font-semibold text-ink-primary">web-portal</span>
-                        <span className="font-mono text-[11px] tabular-nums text-cobalt-200">
-                          2 sym • 2 files
-                        </span>
+
+                      <div className="flex-1 bg-canvas py-3 font-mono text-[11px] leading-[1.65] overflow-x-auto">
+                        {SAMPLE_CODE_LINES.map((line) => (
+                          <div
+                            key={line.no}
+                            className={`flex px-3 ${
+                              line.highlight
+                                ? 'bg-signal-500/10 border-l-2 border-signal-400'
+                                : 'border-l-2 border-transparent'
+                            }`}
+                          >
+                            <span className="w-6 shrink-0 select-none text-right pr-2.5 text-ink-subtle tabular-nums">
+                              {line.no}
+                            </span>
+                            <span
+                              className={`whitespace-pre ${
+                                line.highlight ? 'text-ink-primary' : 'text-ink-muted'
+                              }`}
+                            >
+                              {line.text || ' '}
+                            </span>
+                          </div>
+                        ))}
                       </div>
                     </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-ink-muted">
-                        PR Migration Checklist
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleCopy(
-                            'checklist',
-                            '- [ ] Update InvoiceCreate schema in billing-api\n- [ ] Update createInvoice payload in web-portal/src/api/client.ts'
-                          )
-                        }
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-signal-300 hover:text-signal-200 cursor-pointer"
-                      >
-                        {copiedKey === 'checklist' ? (
-                          <>
-                            <RiCheckLine className="w-3.5 h-3.5" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <RiFileCopyLine className="w-3.5 h-3.5" />
-                            Copy MD
-                          </>
-                        )}
-                      </button>
+                  ) : (
+                    <div className="flex-1 p-4 space-y-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge variant="crimson" icon={<RiErrorWarningFill className="w-3 h-3" />}>
+                          High Risk
+                        </Badge>
+                        <Badge variant="cobalt" mono>
+                          Antigravity AI
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-ink-secondary leading-relaxed">
+                        Modifying <code className="text-ink-primary">POST /api/v1/invoices</code>{' '}
+                        propagates across <strong className="text-ink-primary">2 repositories</strong>{' '}
+                        through 1 cross-repo HTTP contract.
+                      </p>
+                      <div className="divide-y divide-border-hairline border-y border-border-hairline text-xs">
+                        <div className="py-2 flex items-center justify-between">
+                          <span className="font-medium text-ink-primary">billing-api</span>
+                          <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                            4 symbols · 3 files
+                          </span>
+                        </div>
+                        <div className="py-2 flex items-center justify-between">
+                          <span className="font-medium text-ink-primary">web-portal</span>
+                          <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                            2 symbols · 2 files
+                          </span>
+                        </div>
+                      </div>
+                      <pre className="p-3 rounded-[var(--radius-sm)] bg-canvas border border-border-hairline text-[10px] font-mono text-ink-secondary whitespace-pre-wrap leading-relaxed">
+{`- [ ] Update InvoiceCreate schema
+- [ ] Sync createInvoice() payload
+- [ ] Run billing_service tax tests`}
+                      </pre>
                     </div>
-                    <pre className="p-3 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle text-[11px] font-mono text-ink-secondary whitespace-pre-wrap leading-relaxed">
-{`- [ ] Update InvoiceCreate schema in billing-api
-- [ ] Align createInvoice() in web-portal/src/api/client.ts
-- [ ] Verify calculate_tax() & create_invoice_record() tests`}
-                    </pre>
-                  </div>
+                  )}
                 </div>
-              </Card>
+              </div>
             </div>
           </section>
         </div>
