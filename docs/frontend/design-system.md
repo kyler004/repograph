@@ -6,107 +6,66 @@ Live interactive reference: **`/design`**
 
 ---
 
-## 1. Core Brand Palette
+## 1. Core Brand Palette & Restraint Budget
 
-RepoGraph's dark-first architectural intelligence UI is anchored on four locked colors:
+RepoGraph's quiet, dark-first architectural UI is anchored on four locked colors, with ninety percent of the screen held in Abyss and Midnight Navy surfaces and desaturated neutral ink:
 
-| Swatch | Token | Hex | Role |
-| :--- | :--- | :--- | :--- |
-| **Abyss** | `--color-navy-950` / `--surface-canvas` | `#070D21` | Primary canvas, code inspector well, recessed inputs |
-| **Midnight** | `--color-navy-800` / `--surface-panel` | `#0F1B43` | Elevated cards, modals, inspector panels, floating overlays |
-| **Signal Green** | `--color-signal-500` / `--accent-primary` | `#389440` | Primary CTAs, active selections, ready status, positive actions |
-| **Royal Cobalt** | `--color-cobalt-600` / `--accent-secondary` | `#121192` | Secondary CTAs, brand mark, active cobalt pills, emphasis fills |
-
-### Complete Tonal Scales
-
-#### Navy Scale (Surfaces, Borders & Ink)
-| Step | Hex | Usage |
-| :--- | :--- | :--- |
-| `navy-950` | `#070D21` | **Anchor** — Graph canvas, code viewer, deepest inset |
-| `navy-900` | `#0A122E` | Shell chrome (top bar, sidebar frame, recessed wells) |
-| `navy-800` | `#0F1B43` | **Anchor** — Cards, modals, panels, popovers |
-| `navy-700` | `#16265A` | Hover states, active list rows, secondary buttons |
-| `navy-600` | `#203575` | Subtle borders, pressed fills, chip surfaces |
-| `navy-500` | `#2E4794` | Interactive hover borders, scrollbar thumbs |
-| `navy-400` | `#4A65B5` | Muted icons, subtle dividers |
-| `navy-300` | `#7E94D4` | Muted metadata, captions, inactive tabs |
-| `navy-200` | `#B8C5EA` | Secondary body copy |
-| `navy-100` | `#E0E7FA` | High-emphasis body copy |
-| `navy-50`  | `#F4F7FF` | Primary ink, headings, high-contrast labels |
-
-#### Signal Green Scale (Primary Actions & Ready States)
-| Step | Hex | Usage |
-| :--- | :--- | :--- |
-| `signal-950` | `#091E0D` | Deep tint surface |
-| `signal-900` | `#113617` | Subtle success/active badge fill |
-| `signal-800` | `#1B5223` | Tinted border / active outline |
-| `signal-700` | `#256E2E` | Pressed primary CTA |
-| `signal-600` | `#2E8136` | Deep CTA border / shadow edge |
-| `signal-500` | `#389440` | **Anchor** — Primary CTA fill, status ready |
-| `signal-400` | `#4DB556` | Primary CTA hover, active green icon on dark navy |
-| `signal-300` | `#74CD7B` | Accessible green text/labels on `#0F1B43` |
-| `signal-200` | `#A6E2AB` | Soft highlight text |
-| `signal-100` | `#D6F4D8` | High-contrast light tint |
-| `signal-50`  | `#EFFBF0` | Ultra-light tint |
-
-#### Royal Cobalt Scale (Secondary Brand & Interactive Emphasis)
-| Step | Hex | Usage |
-| :--- | :--- | :--- |
-| `cobalt-950` | `#080745` | Deep cobalt surface |
-| `cobalt-900` | `#0C0B63` | Tinted badge background |
-| `cobalt-800` | `#0F0E7A` | Pressed cobalt button |
-| `cobalt-600` | `#121192` | **Anchor** — Secondary CTA fill, brand mark, active pills |
-| `cobalt-500` | `#2325BD` | Hover cobalt button, active border accent |
-| `cobalt-400` | `#484CE0` | Focus rings, active underlines, graph edges |
-| `cobalt-300` | `#787DF2` | Accessible cobalt text & icons on `#0F1B43` |
-| `cobalt-200` | `#A8ACFA` | Soft cobalt badge text |
-| `cobalt-100` | `#D4D7FD` | High-contrast cobalt text |
-| `cobalt-50`  | `#EEF0FF` | Ultra-light cobalt tint |
-
-#### Semantic Diagnostic & Blast-Radius Accents
-| Semantic Role | Text / Stroke | Solid | Surface Tint | Usage |
+| Swatch | Token | Hex | Budget | Role |
 | :--- | :--- | :--- | :--- | :--- |
-| **Warning / Bridge** | `#F5B73B` | `#D99316` | `#2B2110` | Cross-repo `CALLS_API` edges, cycles, indexing pulse, Medium risk |
-| **Danger / Critical** | `#F05B6C` | `#D9384D` | `#2D1120` | Destructive actions, failed jobs, Orphan routes, Hop 1 blast radius, Critical risk |
-| **Info / Indirect** | `#56B4F9` | `#268FE0` | `#0D2545` | Hop 3+ blast nodes, inheritance edges, informational callouts |
+| **Abyss** | `--color-canvas` / `--color-navy-950` | `#070D21` | ~70% | Workspace ground, Cytoscape canvas, code inspector well, recessed inputs |
+| **Midnight Navy** | `--color-surface` / `--color-navy-800` | `#0F1B43` | ~20% | Elevated panels, modals, inspector headers, floating overlays |
+| **Signal Green** | `--color-signal-500` | `#389440` | <5% | Single primary CTA per view, ready status dot, target code line highlight |
+| **Royal Cobalt** | `--color-cobalt-600` | `#121192` | <5% | Brand mark, AI secondary CTA, low-opacity active tints, keyboard focus rings |
+
+### Quiet Surface Elevation Spectrum
+| Step | Token | Hex | Usage |
+| :--- | :--- | :--- | :--- |
+| `00` | `bg-canvas` | `#070D21` | **Anchor** — Default ground, graph viewport, code viewer, inputs |
+| `01` | `bg-shell` | `#090F26` | Top navigation bar, sidebar rail, inspector container |
+| `02` | `bg-surface-subtle` | `#0C1534` | Resting cards, specimen stages, diagnostic items |
+| `03` | `bg-surface` | `#0F1B43` | **Anchor** — Elevated panels, modals, floating controls |
+| `04` | `bg-surface-raised` | `#152352` | Hovered rows, pressed secondary buttons |
+
+### Desaturated Cool-Slate Ink & Hairline Borders
+Avoid saturated blue borders or blue-tinted secondary text. Use translucent cool-white hairlines and desaturated silver-slate ink so framing recedes quietly:
+
+| Role | Token | Value | Usage |
+| :--- | :--- | :--- | :--- |
+| Primary Ink | `text-ink-primary` | `#F5F7FA` | Headings, active labels, symbol names |
+| Secondary Ink | `text-ink-secondary` | `#AEB6C8` | Body copy, descriptions, neutral metadata |
+| Muted Ink | `text-ink-muted` | `#6E7891` | Captions, file paths, inactive tabs |
+| Subtle Ink | `text-ink-subtle` | `#4B556B` | Line numbers, placeholders |
+| Hairline Border | `border-border-hairline` | `rgba(232, 238, 252, 0.07)` | Section dividers, table rules, matrix grids |
+| Subtle Border | `border-border-subtle` | `rgba(232, 238, 252, 0.11)` | Resting inputs, elevated cards |
+| Strong Border | `border-border-strong` | `rgba(232, 238, 252, 0.20)` | Hovered controls, active borders |
+
+### Accent Scales & Semantic Signals
+- **Signal Green (`signal-*`)**: `950 #091B0D`, `900 #102F17`, `800 #1A4B24`, `700 #246831`, `600 #2E7F3B`, **`500 #389440` (Anchor)**, `400 #4AB053`, `300 #75CA7C`, `200 #A8E1AD`, `100 #D7F3DA`, `50 #F0FBF1`.
+- **Royal Cobalt (`cobalt-*`)**: `950 #08083B`, `900 #0C0C58`, `800 #0F0F75`, **`600 #121192` (Anchor)**, `500 #2325B8`, `400 #4C51DE`, `300 #7E83F0`, `200 #B4B8FA`, `100 #DCDFFD`, `50 #F0F1FF`.
+- **Semantic Accents**:
+  - **Bridge Amber (`bridge-400 #EAB33F`)**: Cross-repo `CALLS_API` dashed edges, cycles, indexing pulse.
+  - **Alert Crimson (`crimson-400 #E96071`)**: Direct Hop 1 blast impact, orphaned routes, destructive confirmations, Critical/High risk.
+  - **Trace Azure (`azure-400 #5BAFEF`)**: Hop 3+ blast boundary, class `INHERITS` edges.
 
 ---
 
 ## 2. Typography
 
-- **Primary Family**: `Plus Jakarta Sans` (self-hosted via `@fontsource-variable/plus-jakarta-sans`).
-- **Monospace Family**: `JetBrains Mono` (self-hosted via `@fontsource-variable/jetbrains-mono`) for code blocks, HTTP routes, file paths, hex codes, and telemetry.
-- **Type Scale**:
-  - **Display**: `32px / 1.15`, `800 ExtraBold`, `-0.025em`
-  - **H1**: `24px / 1.2`, `700 Bold`, `-0.02em`
-  - **H2**: `18px / 1.3`, `700 Bold`, `-0.015em`
-  - **H3**: `15px / 1.35`, `600 SemiBold`, `-0.01em`
-  - **Body**: `14px / 1.55`, `400–500 Regular/Medium`
-  - **UI Compact**: `13px / 1.45`, `500 Medium`
-  - **Micro / Eyebrow**: `11px / 1.3`, `700 Bold`, `uppercase`, `+0.08em`
-  - **Code / Telemetry**: `12px / 1.55`, `JetBrains Mono`, `tabular-nums`
+- **Primary UI & Display**: Self-hosted `Plus Jakarta Sans` (`@fontsource-variable/plus-jakarta-sans`).
+- **Code, Routes & Telemetry**: Self-hosted `JetBrains Mono` (`@fontsource-variable/jetbrains-mono`), always with `tabular-nums` on counts, line numbers, and query latencies.
+- **Scale**: Display `32px / 1.12` (`700`, `-0.03em`), H1 `22px / 1.25` (`700`, `-0.02em`), H2 `16px / 1.35` (`600`, `-0.015em`), Body `14px / 1.60` (`400`), Label `11px / 1.30` (`600`, uppercase, `+0.08em`), Mono `12px / 1.50`.
 
 ---
 
 ## 3. Iconography (`@remixicon/react`)
 
-All icons MUST be imported from `@remixicon/react`:
-- **Line icons** (`Ri*Line`) for standard navigation, toolbars, inputs, and action buttons (`14px`–`18px`).
-- **Fill icons** (`Ri*Fill`) for brand marks, active tab indicators, diagnostic alerts, and status chips.
+- Import exclusively from `@remixicon/react` (zero `lucide-react`).
+- Use `Line` variants (`Ri*Line`) for controls and navigation; `Fill` variants (`Ri*Fill`) for status signals, active states, and the brand mark.
 
 ---
 
-## 4. Graph Visualization Mapping (Cytoscape.js)
+## 4. Layout & Restraint Rules
 
-- **Repository Node Colors**: Signal Green (`#389440`), Royal Cobalt Light (`#484CE0`), Azure (`#268FE0`), Amber (`#D99316`), Emerald Bright (`#4DB556`), Cobalt Bright (`#787DF2`).
-- **Node Shapes**: Hexagon (`api_endpoint`), Round-Rectangle (`component`), Ellipse (`function`), Octagon (`class`), Rectangle (`file`).
-- **Cross-Repo Contract Edge (`CALLS_API`)**: Animated dashed Amber (`#F5B73B`) with monospace route label on `#070D21` pill.
-- **Blast Radius Hop Rings**: Target `#F5B73B`, Hop 1 `#F05B6C`, Hop 2 `#FB923C`, Hop 3 `#56B4F9`, Hop 4+ `#787DF2`.
-
----
-
-## 5. Elevation, Borders & Geometry
-
-- **Radii**: `4px` (kbd/code), `6px` (controls/buttons/inputs), `10px` (cards/panels), `14px` (modals/overlays).
-- **Borders**: `1px solid #1C2D63` default; `1px solid #2B4188` interactive hover.
-- **Depth**: Layered navy values (`#070D21` → `#0A122E` → `#0F1B43` → `#16265A`) paired with subtle top hairline highlights (`inset 0 1px 0 rgba(244, 247, 255, 0.05)`) and deep abyssal shadows (`rgba(3, 7, 20, 0.55)`).
+- Avoid box-in-box nesting: group sections with generous spacing and `border-border-hairline` dividers rather than wrapping every item in bordered cards.
+- One primary Signal Green CTA leads each view; secondary toolbar and navigation controls stay in Midnight Navy, soft Cobalt tints, or hairline outlines.
+- System banners use a quiet dark surface with a `2px` left semantic accent strip (`AlertBanner`).

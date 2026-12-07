@@ -7,71 +7,79 @@
   --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Navy Scale — Anchored on #070D21 (Abyss) & #0F1B43 (Midnight) */
+  /* Navy Surface Scale — Anchored on #070D21 (Abyss) & #0F1B43 (Midnight Navy) */
   --color-navy-950: #070D21;
-  --color-navy-900: #0A122E;
+  --color-navy-900: #0A1129;
+  --color-navy-850: #0C1534;
   --color-navy-800: #0F1B43;
-  --color-navy-700: #16265A;
-  --color-navy-600: #203575;
-  --color-navy-500: #2E4794;
-  --color-navy-400: #4A65B5;
-  --color-navy-300: #7E94D4;
-  --color-navy-200: #B8C5EA;
-  --color-navy-100: #E0E7FA;
-  --color-navy-50: #F4F7FF;
+  --color-navy-700: #162454;
+  --color-navy-600: #1E2F69;
+  --color-navy-500: #2A3D7E;
+  --color-navy-400: #4A5B8F;
+  --color-navy-300: #6E7891;
+  --color-navy-200: #AEB6C8;
+  --color-navy-100: #DCE2EE;
+  --color-navy-50: #F5F7FA;
 
   /* Signal Green Scale — Anchored on #389440 */
-  --color-signal-950: #091E0D;
-  --color-signal-900: #113617;
-  --color-signal-800: #1B5223;
-  --color-signal-700: #256E2E;
-  --color-signal-600: #2E8136;
+  --color-signal-950: #091B0D;
+  --color-signal-900: #102F17;
+  --color-signal-800: #1A4B24;
+  --color-signal-700: #246831;
+  --color-signal-600: #2E7F3B;
   --color-signal-500: #389440;
-  --color-signal-400: #4DB556;
-  --color-signal-300: #74CD7B;
-  --color-signal-200: #A6E2AB;
-  --color-signal-100: #D6F4D8;
-  --color-signal-50: #EFFBF0;
+  --color-signal-400: #4AB053;
+  --color-signal-300: #75CA7C;
+  --color-signal-200: #A8E1AD;
+  --color-signal-100: #D7F3DA;
+  --color-signal-50: #F0FBF1;
 
   /* Royal Cobalt Scale — Anchored on #121192 */
-  --color-cobalt-950: #080745;
-  --color-cobalt-900: #0C0B63;
-  --color-cobalt-800: #0F0E7A;
-  --color-cobalt-700: #100F86;
+  --color-cobalt-950: #08083B;
+  --color-cobalt-900: #0C0C58;
+  --color-cobalt-800: #0F0F75;
+  --color-cobalt-700: #111084;
   --color-cobalt-600: #121192;
-  --color-cobalt-500: #2325BD;
-  --color-cobalt-400: #484CE0;
-  --color-cobalt-300: #787DF2;
-  --color-cobalt-200: #A8ACFA;
-  --color-cobalt-100: #D4D7FD;
-  --color-cobalt-50: #EEF0FF;
+  --color-cobalt-500: #2325B8;
+  --color-cobalt-400: #4C51DE;
+  --color-cobalt-300: #7E83F0;
+  --color-cobalt-200: #B4B8FA;
+  --color-cobalt-100: #DCDFFD;
+  --color-cobalt-50: #F0F1FF;
 
-  /* Semantic Diagnostic & Blast-Radius Accents */
-  --color-bridge-900: #2B2110;
-  --color-bridge-500: #D99316;
-  --color-bridge-400: #F5B73B;
-  --color-bridge-300: #F9CE6F;
+  /* Restrained Semantic Accents (Diagnostic & Blast-Radius) */
+  --color-bridge-900: #231C0E;
+  --color-bridge-500: #CE8C18;
+  --color-bridge-400: #EAB33F;
+  --color-bridge-300: #F4CC74;
 
-  --color-crimson-900: #2D1120;
-  --color-crimson-500: #D9384D;
-  --color-crimson-400: #F05B6C;
-  --color-crimson-300: #F7949F;
+  --color-crimson-900: #271019;
+  --color-crimson-500: #CF3B4E;
+  --color-crimson-400: #E96071;
+  --color-crimson-300: #F39AA5;
 
-  --color-azure-900: #0D2545;
-  --color-azure-500: #268FE0;
-  --color-azure-400: #56B4F9;
-  --color-azure-300: #91CEFC;
+  --color-azure-900: #0D2038;
+  --color-azure-500: #2B89D4;
+  --color-azure-400: #5BAFEF;
+  --color-azure-300: #9ACDF7;
 
-  /* Semantic Surface & Ink Aliases */
+  /* Semantic Surfaces (Quiet Layered Abyss -> Midnight) */
   --color-canvas: #070D21;
-  --color-shell: #0A122E;
+  --color-shell: #090F26;
+  --color-surface-subtle: #0C1534;
   --color-surface: #0F1B43;
-  --color-surface-raised: #16265A;
-  --color-border-subtle: #1C2D63;
-  --color-border-strong: #2B4188;
-  --color-ink-primary: #F4F7FF;
-  --color-ink-secondary: #B8C5EA;
-  --color-ink-muted: #7E94D4;
+  --color-surface-raised: #152352;
+
+  /* Desaturated Hairline Borders (recede quietly against dark navy) */
+  --color-border-hairline: rgba(232, 238, 252, 0.07);
+  --color-border-subtle: rgba(232, 238, 252, 0.11);
+  --color-border-strong: rgba(232, 238, 252, 0.20);
+
+  /* Desaturated Cool-Slate Ink Hierarchy */
+  --color-ink-primary: #F5F7FA;
+  --color-ink-secondary: #AEB6C8;
+  --color-ink-muted: #6E7891;
+  --color-ink-subtle: #4B556B;
 
   /* Radii */
   --radius-xs: 4px;
@@ -80,10 +88,10 @@
   --radius-lg: 14px;
   --radius-xl: 18px;
 
-  /* Abyssal Shadows */
-  --shadow-panel: 0 8px 24px -6px rgba(3, 7, 20, 0.65), inset 0 1px 0 0 rgba(244, 247, 255, 0.05);
-  --shadow-modal: 0 24px 56px -12px rgba(2, 5, 16, 0.85), inset 0 1px 0 0 rgba(244, 247, 255, 0.06);
-  --shadow-button: 0 1px 2px rgba(3, 7, 20, 0.45), inset 0 1px 0 0 rgba(244, 247, 255, 0.14);
+  /* Subtle Architectural Shadows */
+  --shadow-panel: 0 10px 30px -12px rgba(2, 5, 16, 0.72), inset 0 1px 0 0 rgba(245, 247, 250, 0.045);
+  --shadow-modal: 0 28px 64px -16px rgba(2, 4, 14, 0.88), inset 0 1px 0 0 rgba(245, 247, 250, 0.06);
+  --shadow-button: 0 1px 2px rgba(2, 5, 16, 0.5), inset 0 1px 0 0 rgba(245, 247, 250, 0.12);
 }
 
 @layer base {
@@ -92,6 +100,8 @@
     color-scheme: dark;
     background-color: var(--color-canvas);
     color: var(--color-ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1, h2, h3, h4 {
@@ -107,26 +117,26 @@
   }
 }
 
-/* Custom Abyssal Scrollbars */
+/* Quiet Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #070D21;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1C2D63;
-  border-radius: 3px;
+  background: rgba(232, 238, 252, 0.12);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2E4794;
+  background: rgba(232, 238, 252, 0.24);
 }
 
-/* Custom Range Input (Depth Slider) */
+/* Custom Range Input (Hop Depth Slider) */
 input[type='range'].rg-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -135,27 +145,27 @@ input[type='range'].rg-slider {
 }
 
 input[type='range'].rg-slider::-webkit-slider-runnable-track {
-  height: 4px;
+  height: 3px;
   border-radius: 9999px;
-  background: #1C2D63;
+  background: rgba(232, 238, 252, 0.14);
 }
 
 input[type='range'].rg-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   margin-top: -5px;
   border-radius: 9999px;
-  background: #389440;
-  border: 2px solid #F4F7FF;
-  box-shadow: 0 2px 6px rgba(3, 7, 20, 0.6);
-  transition: transform 120ms ease, background-color 120ms ease;
+  background: #F5F7FA;
+  border: 2px solid #389440;
+  box-shadow: 0 2px 6px rgba(2, 5, 16, 0.65);
+  transition: transform 120ms ease, border-color 120ms ease;
 }
 
 input[type='range'].rg-slider::-webkit-slider-thumb:hover {
-  background: #4DB556;
-  transform: scale(1.08);
+  transform: scale(1.1);
+  border-color: #4AB053;
 }
 
 /* Shiki code inspector line rendering */

@@ -10,7 +10,7 @@ export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
-  tone = 'signal',
+  tone = 'navy',
   className = '',
 }: {
   options: Array<SegmentedOption<T>>;
@@ -21,14 +21,14 @@ export function SegmentedControl<T extends string>({
 }) {
   const activeStyle =
     tone === 'signal'
-      ? 'bg-signal-500 text-navy-50 shadow-[var(--shadow-button)]'
+      ? 'bg-signal-500/20 text-signal-200 border border-signal-400/35'
       : tone === 'cobalt'
-      ? 'bg-cobalt-600 text-navy-50 shadow-[var(--shadow-button)]'
-      : 'bg-surface-raised text-ink-primary border border-border-strong';
+      ? 'bg-cobalt-600/28 text-cobalt-100 border border-cobalt-400/35'
+      : 'bg-surface text-ink-primary border border-border-subtle shadow-[var(--shadow-button)]';
 
   return (
     <div
-      className={`inline-flex items-center p-0.5 rounded-[var(--radius-sm)] bg-shell border border-border-subtle ${className}`}
+      className={`inline-flex items-center p-0.5 rounded-[var(--radius-sm)] bg-canvas border border-border-hairline ${className}`}
       role="group"
     >
       {options.map((opt) => {
@@ -38,8 +38,10 @@ export function SegmentedControl<T extends string>({
             key={opt.value}
             type="button"
             onClick={() => onChange(opt.value)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              active ? activeStyle : 'text-ink-muted hover:text-ink-primary'
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border ${
+              active
+                ? activeStyle
+                : 'border-transparent text-ink-muted hover:text-ink-primary'
             }`}
           >
             {opt.icon && <span className="shrink-0 inline-flex items-center">{opt.icon}</span>}
@@ -71,7 +73,7 @@ export function UnderlineTabs<T extends string>({
 }) {
   return (
     <div
-      className={`flex items-center gap-1 border-b border-border-subtle ${className}`}
+      className={`flex items-center gap-5 border-b border-border-hairline ${className}`}
       role="tablist"
     >
       {tabs.map((tab) => {
@@ -83,18 +85,20 @@ export function UnderlineTabs<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(tab.id)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 -mb-px transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 pb-2.5 text-xs font-medium border-b-[1.5px] -mb-px transition-colors cursor-pointer ${
               active
-                ? 'border-signal-400 text-ink-primary bg-surface/60'
-                : 'border-transparent text-ink-muted hover:text-ink-primary'
+                ? 'border-signal-400 text-ink-primary'
+                : 'border-transparent text-ink-muted hover:text-ink-secondary'
             }`}
           >
             {tab.icon && <span className="shrink-0 inline-flex items-center">{tab.icon}</span>}
             <span>{tab.label}</span>
             {typeof tab.count === 'number' && (
               <span
-                className={`px-1.5 py-0.5 rounded-[var(--radius-xs)] font-mono text-[10px] tabular-nums ${
-                  active ? 'bg-cobalt-600 text-navy-50' : 'bg-canvas text-ink-muted'
+                className={`px-1.5 py-0.5 rounded-[4px] font-mono text-[10px] tabular-nums ${
+                  active
+                    ? 'bg-navy-50/[0.08] text-ink-primary'
+                    : 'bg-navy-50/[0.04] text-ink-muted'
                 }`}
               >
                 {tab.count}

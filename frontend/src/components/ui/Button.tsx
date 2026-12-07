@@ -4,6 +4,7 @@ import { RiLoader4Line } from '@remixicon/react';
 export type ButtonVariant =
   | 'primary'
   | 'cobalt'
+  | 'cobalt-soft'
   | 'secondary'
   | 'outline'
   | 'ghost'
@@ -21,24 +22,26 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-signal-500 hover:bg-signal-400 active:bg-signal-600 text-navy-50 border border-signal-400/50 shadow-[var(--shadow-button)]',
+    'bg-signal-500 hover:bg-signal-400 active:bg-signal-600 text-navy-50 border border-signal-400/40 shadow-[var(--shadow-button)]',
   cobalt:
-    'bg-cobalt-600 hover:bg-cobalt-500 active:bg-cobalt-800 text-navy-50 border border-cobalt-400/45 shadow-[var(--shadow-button)]',
+    'bg-cobalt-600/90 hover:bg-cobalt-500 active:bg-cobalt-800 text-navy-50 border border-cobalt-400/35 shadow-[var(--shadow-button)]',
+  'cobalt-soft':
+    'bg-cobalt-600/20 hover:bg-cobalt-600/30 active:bg-cobalt-600/35 text-cobalt-200 border border-cobalt-400/30',
   secondary:
-    'bg-surface-raised hover:bg-navy-600 active:bg-navy-700 text-ink-primary border border-border-strong',
+    'bg-surface hover:bg-surface-raised active:bg-navy-700 text-ink-primary border border-border-subtle hover:border-border-strong',
   outline:
-    'bg-transparent hover:bg-surface-raised text-ink-secondary hover:text-ink-primary border border-border-subtle hover:border-border-strong',
+    'bg-transparent hover:bg-navy-50/[0.04] text-ink-secondary hover:text-ink-primary border border-border-subtle hover:border-border-strong',
   ghost:
-    'bg-transparent hover:bg-surface-raised text-ink-muted hover:text-ink-primary border border-transparent',
+    'bg-transparent hover:bg-navy-50/[0.05] text-ink-secondary hover:text-ink-primary border border-transparent',
   danger:
-    'bg-crimson-900 hover:bg-crimson-500/25 text-crimson-300 hover:text-navy-50 border border-crimson-500/40',
+    'bg-crimson-500/12 hover:bg-crimson-500/20 text-crimson-300 hover:text-navy-50 border border-crimson-500/25 hover:border-crimson-400/40',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
   xs: 'h-7 px-2.5 text-[11px] gap-1.5 rounded-[var(--radius-sm)]',
   sm: 'h-8 px-3 text-xs gap-1.5 rounded-[var(--radius-sm)]',
   md: 'h-9 px-3.5 text-[13px] gap-2 rounded-[var(--radius-sm)]',
-  lg: 'h-11 px-5 text-sm gap-2 rounded-[var(--radius-md)]',
+  lg: 'h-10 px-4 text-sm gap-2 rounded-[var(--radius-md)]',
   icon: 'h-8 w-8 p-0 justify-center rounded-[var(--radius-sm)]',
 };
 
@@ -58,11 +61,11 @@ export function Button({
     <button
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center font-semibold tracking-[-0.01em] transition-colors duration-150 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt-400 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-45 disabled:pointer-events-none ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-medium tracking-[-0.01em] transition-colors duration-150 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:opacity-40 disabled:pointer-events-none ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...props}
     >
       {loading ? (
-        <RiLoader4Line className="w-4 h-4 animate-spin shrink-0" />
+        <RiLoader4Line className="w-3.5 h-3.5 animate-spin shrink-0" />
       ) : (
         leadingIcon && <span className="shrink-0 inline-flex items-center">{leadingIcon}</span>
       )}

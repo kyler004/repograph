@@ -15,7 +15,7 @@ import {
 export function Kbd({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
     <kbd
-      className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-surface border border-border-strong font-mono text-[10px] font-semibold text-ink-muted leading-none ${className}`}
+      className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-navy-50/[0.05] border border-border-subtle font-mono text-[10px] font-medium text-ink-muted leading-none ${className}`}
     >
       {children}
     </kbd>
@@ -37,10 +37,10 @@ export function FieldLabel({
     <div className="flex items-center justify-between gap-2 mb-1.5">
       <label
         htmlFor={htmlFor}
-        className="text-xs font-semibold text-ink-secondary tracking-[-0.01em]"
+        className="text-xs font-medium text-ink-secondary"
       >
         {children}
-        {optional && <span className="ml-1.5 font-normal text-ink-muted">(optional)</span>}
+        {optional && <span className="ml-1.5 font-normal text-ink-muted">optional</span>}
       </label>
       {trailing}
     </div>
@@ -66,7 +66,7 @@ export function FieldMessage({
     ) : tone === 'success' ? (
       <RiCheckboxCircleFill className="w-3.5 h-3.5 shrink-0 text-signal-400" />
     ) : (
-      <RiInformationFill className="w-3.5 h-3.5 shrink-0 text-navy-400" />
+      <RiInformationFill className="w-3.5 h-3.5 shrink-0 text-ink-muted" />
     );
 
   return (
@@ -85,9 +85,12 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 const STATE_BORDER: Record<NonNullable<InputProps['state']>, string> = {
-  default: 'border-border-subtle focus-within:border-cobalt-400 focus-within:ring-2 focus-within:ring-cobalt-400/25',
-  error: 'border-crimson-500/70 focus-within:border-crimson-400 focus-within:ring-2 focus-within:ring-crimson-500/25',
-  success: 'border-signal-500/70 focus-within:border-signal-400 focus-within:ring-2 focus-within:ring-signal-500/25',
+  default:
+    'border-border-subtle hover:border-border-strong focus-within:border-cobalt-400/80 focus-within:ring-2 focus-within:ring-cobalt-400/20',
+  error:
+    'border-crimson-500/50 focus-within:border-crimson-400 focus-within:ring-2 focus-within:ring-crimson-500/20',
+  success:
+    'border-signal-500/50 focus-within:border-signal-400 focus-within:ring-2 focus-within:ring-signal-500/20',
 };
 
 export function Input({
@@ -104,7 +107,7 @@ export function Input({
     >
       {leadingIcon && <span className="text-ink-muted shrink-0 inline-flex">{leadingIcon}</span>}
       <input
-        className={`w-full bg-transparent text-[13px] text-ink-primary placeholder:text-navy-400 focus:outline-none ${
+        className={`w-full bg-transparent text-[13px] text-ink-primary placeholder:text-ink-subtle focus:outline-none ${
           mono ? 'font-mono text-xs' : ''
         }`}
         {...props}
@@ -131,7 +134,7 @@ export function SearchInput({
     <Input
       type="text"
       value={value}
-      leadingIcon={<RiSearchLine className="w-4 h-4 text-ink-muted" />}
+      leadingIcon={<RiSearchLine className="w-3.5 h-3.5 text-ink-muted" />}
       trailingSlot={
         hasValue && onClear ? (
           <button
@@ -159,7 +162,7 @@ export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElemen
 export function Textarea({ state = 'default', className = '', ...props }: TextareaProps) {
   return (
     <textarea
-      className={`w-full px-3 py-2 rounded-[var(--radius-sm)] bg-canvas border text-[13px] text-ink-primary placeholder:text-navy-400 focus:outline-none resize-none transition-colors ${STATE_BORDER[state]} ${className}`}
+      className={`w-full px-3 py-2 rounded-[var(--radius-sm)] bg-canvas border text-[13px] text-ink-primary placeholder:text-ink-subtle focus:outline-none resize-none transition-colors ${STATE_BORDER[state]} ${className}`}
       {...props}
     />
   );
@@ -168,7 +171,7 @@ export function Textarea({ state = 'default', className = '', ...props }: Textar
 export function Select({ className = '', children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={`h-9 px-3 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle hover:border-border-strong focus:border-cobalt-400 focus:ring-2 focus:ring-cobalt-400/25 focus:outline-none text-[13px] text-ink-primary transition-colors cursor-pointer ${className}`}
+      className={`h-9 px-3 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle hover:border-border-strong focus:border-cobalt-400/80 focus:ring-2 focus:ring-cobalt-400/20 focus:outline-none text-[13px] text-ink-primary transition-colors cursor-pointer ${className}`}
       {...props}
     >
       {children}
