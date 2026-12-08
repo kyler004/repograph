@@ -184,6 +184,7 @@ export function App() {
           orphanedEndpoints={orphanedEndpoints}
           deadSymbols={deadSymbols}
           cycles={cycles}
+          selectedNodeId={selectedNodeId}
           onReindexRepo={handleReindexRepo}
           onDeleteRepo={handleDeleteRepo}
           onSelectNodeId={handleFocusNode}
