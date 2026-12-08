@@ -4,6 +4,7 @@ export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
   icon?: ReactNode;
+  buttonId?: string;
 }
 
 export function SegmentedControl<T extends string>({
@@ -36,6 +37,7 @@ export function SegmentedControl<T extends string>({
         return (
           <button
             key={opt.value}
+            id={opt.buttonId}
             type="button"
             onClick={() => onChange(opt.value)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap border ${
@@ -58,6 +60,7 @@ export interface TabItem<T extends string> {
   label: string;
   count?: number;
   icon?: ReactNode;
+  buttonId?: string;
 }
 
 export function UnderlineTabs<T extends string>({
@@ -81,6 +84,7 @@ export function UnderlineTabs<T extends string>({
         return (
           <button
             key={tab.id}
+            id={tab.buttonId}
             type="button"
             role="tab"
             aria-selected={active}

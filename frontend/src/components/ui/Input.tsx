@@ -1,6 +1,7 @@
 import type {
   InputHTMLAttributes,
   ReactNode,
+  Ref,
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from 'react';
@@ -82,6 +83,7 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   leadingIcon?: ReactNode;
   trailingSlot?: ReactNode;
   mono?: boolean;
+  inputRef?: Ref<HTMLInputElement>;
 }
 
 const STATE_BORDER: Record<NonNullable<InputProps['state']>, string> = {
@@ -98,6 +100,7 @@ export function Input({
   leadingIcon,
   trailingSlot,
   mono = false,
+  inputRef,
   className = '',
   ...props
 }: InputProps) {
@@ -107,6 +110,7 @@ export function Input({
     >
       {leadingIcon && <span className="text-ink-muted shrink-0 inline-flex">{leadingIcon}</span>}
       <input
+        ref={inputRef}
         className={`w-full bg-transparent text-[13px] text-ink-primary placeholder:text-ink-subtle focus:outline-none ${
           mono ? 'font-mono text-xs' : ''
         }`}
@@ -120,12 +124,14 @@ export function Input({
 export interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
   onClear?: () => void;
   shortcut?: string;
+  inputRef?: Ref<HTMLInputElement>;
 }
 
 export function SearchInput({
   value,
   onClear,
   shortcut,
+  inputRef,
   className = '',
   ...props
 }: SearchInputProps) {
@@ -134,6 +140,7 @@ export function SearchInput({
     <Input
       type="text"
       value={value}
+      inputRef={inputRef}
       leadingIcon={<RiSearchLine className="w-3.5 h-3.5 text-ink-muted" />}
       trailingSlot={
         hasValue && onClear ? (
