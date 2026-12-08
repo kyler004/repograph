@@ -6,6 +6,7 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { Sidebar } from './components/Sidebar';
 import { SymbolSearchModal } from './components/SymbolSearchModal';
 import { TopNavBar } from './components/TopNavBar';
+import { AlertBanner } from './components/ui';
 import type {
   BlastDirection,
   BlastRadiusMetrics,
@@ -155,7 +156,7 @@ export function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[#0b0f14] text-[#e6edf3]">
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-ink-primary">
       <TopNavBar
         repos={repos}
         selectedRepoFilter={selectedRepoFilter}
@@ -168,16 +169,12 @@ export function App() {
       />
 
       {bannerError && (
-        <div className="px-4 py-1.5 bg-rose-500/15 border-b border-rose-500/30 text-xs text-rose-300 flex items-center justify-between">
-          <span>{bannerError}</span>
-          <button
-            type="button"
-            onClick={() => setBannerError(null)}
-            className="text-rose-200 hover:underline cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
+        <AlertBanner
+          tone="danger"
+          title={bannerError}
+          onDismiss={() => setBannerError(null)}
+          className="rounded-none border-x-0 border-t-0"
+        />
       )}
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
