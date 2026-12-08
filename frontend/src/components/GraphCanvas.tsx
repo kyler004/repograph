@@ -2,7 +2,14 @@ import { useEffect, useRef } from 'react';
 import cytoscape, { type Core, type ElementDefinition } from 'cytoscape';
 import dagre from 'cytoscape-dagre';
 import fcose from 'cytoscape-fcose';
-import { Crosshair, GitBranch, Maximize2, Network, RotateCcw } from 'lucide-react';
+import {
+  RiExpandDiagonalLine,
+  RiFocus3Fill,
+  RiGitBranchLine,
+  RiNodeTree,
+  RiRestartLine,
+  RiShareLine,
+} from '@remixicon/react';
 import type {
   BlastDirection,
   BlastRadiusMetrics,
@@ -11,7 +18,9 @@ import type {
   LayoutMode,
   NodeType,
 } from '../types/api';
-import { getHopColor, getRepoColor } from '../utils/graphTheme';
+import { BLAST_HOP_TOKENS } from '../styles/designTokens';
+import { CYTOSCAPE_THEME, getHopColor, getRepoColor } from '../utils/graphTheme';
+import { Button, SegmentedControl } from './ui';
 
 cytoscape.use(dagre);
 cytoscape.use(fcose);
@@ -48,6 +57,17 @@ function getCytoscapeShape(nodeType: NodeType): string {
     case 'file':
       return 'rectangle';
   }
+}
+
+function truncateLabel(value: string, maxLen: number): string {
+  return value.length > maxLen ? `${value.slice(0, maxLen - 1)}…` : value;
+}
+
+function formatNodeLabel(node: GraphNodeItem): string {
+  if (node.normalized_route) {
+    return `${truncateLabel(node.name, 24)}\n${truncateLabel(node.normalized_route, 26)}`;
+  }
+  return truncateLabel(node.name, 26);
 }
 
 export function GraphCanvas({
@@ -94,17 +114,18 @@ export function GraphCanvas({
             'border-color': 'data(borderColor)',
             'border-width': 'data(borderWidth)',
             label: 'data(label)',
-            color: '#e6edf3',
+            color: CYTOSCAPE_THEME.labelColor,
             'font-size': 11,
-            'font-family': 'Inter, sans-serif',
+            'font-family': CYTOSCAPE_THEME.fontSans,
             'font-weight': 500,
             'text-valign': 'bottom',
-            'text-margin-y': 6,
-            'text-background-color': '#0b0f14',
-            'text-background-opacity': 0.85,
-            'text-background-padding': '2px',
-            'text-max-width': '130px',
-            'text-wrap': 'ellipsis',
+            'text-margin-y': 7,
+            'text-background-color': CYTOSCAPE_THEME.labelBg,
+            'text-background-opacity': 0.9,
+            'text-background-padding': '3px',
+            'text-max-width': '155px',
+            'text-wrap': 'wrap',
+            'line-height': 1.25 as never,
             width: 34,
             height: 34,
           },
@@ -121,18 +142,18 @@ export function GraphCanvas({
         {
           selector: 'node:selected',
           style: {
-            'border-color': '#2dd4bf',
-            'border-width': 4,
-            'overlay-color': '#2dd4bf',
-            'overlay-opacity': 0.14,
+            'border-color': CYTOSCAPE_THEME.selectedBorder,
+            'border-width': 3.5,
+            'overlay-color': CYTOSCAPE_THEME.selectedOverlay,
+            'overlay-opacity': 0.12,
           },
         },
         {
           selector: 'edge',
           style: {
-            width: 1.6,
-            'line-color': '#3a4b5f',
-            'target-arrow-color': '#4b617a',
+            width: 1.5,
+            'line-color': CYTOSCAPE_THEME.edgeDefault,
+            'target-arrow-color': CYTOSCAPE_THEME.edgeDefaultArrow,
             'target-arrow-shape': 'triangle',
             'curve-style': 'bezier',
             'arrow-scale': 0.85,
@@ -143,35 +164,35 @@ export function GraphCanvas({
           style: {
             width: 1.2,
             'line-style': 'dotted',
-            'line-color': '#304053',
-            'target-arrow-color': '#3c5067',
+            'line-color': CYTOSCAPE_THEME.edgeImports,
+            'target-arrow-color': CYTOSCAPE_THEME.edgeImportsArrow,
           },
         },
         {
           selector: 'edge[edgeType = "INHERITS"]',
           style: {
             width: 1.8,
-            'line-color': '#38bdf8',
-            'target-arrow-color': '#38bdf8',
+            'line-color': CYTOSCAPE_THEME.edgeInherits,
+            'target-arrow-color': CYTOSCAPE_THEME.edgeInherits,
             'target-arrow-fill': 'hollow',
           },
         },
         {
           selector: 'edge[isCrossRepo = 1]',
           style: {
-            width: 2.4,
+            width: 2.2,
             'line-style': 'dashed',
             'line-dash-pattern': [7, 4],
             'line-dash-offset': 0,
-            'line-color': '#f59e0b',
-            'target-arrow-color': '#f59e0b',
+            'line-color': CYTOSCAPE_THEME.edgeCrossRepo,
+            'target-arrow-color': CYTOSCAPE_THEME.edgeCrossRepo,
             label: 'data(routeLabel)',
-            color: '#fcd34d',
+            color: CYTOSCAPE_THEME.edgeCrossRepoText,
             'font-size': 9,
-            'font-family': 'JetBrains Mono, monospace',
-            'text-background-color': '#0b0f14',
-            'text-background-opacity': 0.9,
-            'text-background-padding': '2px',
+            'font-family': CYTOSCAPE_THEME.fontMono,
+            'text-background-color': CYTOSCAPE_THEME.edgeCrossRepoPillBg,
+            'text-background-opacity': 0.95,
+            'text-background-padding': '3px',
             'text-rotation': 'autorotate',
           },
         },
@@ -218,14 +239,14 @@ export function GraphCanvas({
       const isFocused = focusedNodeId === node.id ? 1 : 0;
       const repoColor = getRepoColor(node.repo_name, repoOrder);
       const borderColor =
-        focusedNodeId !== null ? getHopColor(node.depth) : '#1e2938';
-      const borderWidth = focusedNodeId !== null ? (node.depth === 0 ? 4 : 2.8) : 1.5;
+        focusedNodeId !== null ? getHopColor(node.depth) : CYTOSCAPE_THEME.defaultBorder;
+      const borderWidth = focusedNodeId !== null ? (node.depth === 0 ? 3.5 : 2.6) : 1.5;
 
       elements.push({
         group: 'nodes',
         data: {
           id: node.id,
-          label: node.normalized_route ? `${node.name}\n${node.normalized_route}` : node.name,
+          label: formatNodeLabel(node),
           nodeType: node.node_type,
           repoName: node.repo_name,
           shape: getCytoscapeShape(node.node_type),
@@ -267,9 +288,9 @@ export function GraphCanvas({
           ? ({
               name: 'dagre',
               rankDir: 'LR',
-              nodeSep: 42,
-              rankSep: 95,
-              edgeSep: 16,
+              nodeSep: 46,
+              rankSep: 105,
+              edgeSep: 18,
               padding: 40,
               animate: false,
             } as unknown as cytoscape.LayoutOptions)
@@ -278,13 +299,13 @@ export function GraphCanvas({
               quality: 'default',
               randomize: true,
               animate: false,
-              idealEdgeLength: 110,
-              nodeRepulsion: 5500,
+              idealEdgeLength: 115,
+              nodeRepulsion: 5800,
               padding: 40,
             } as unknown as cytoscape.LayoutOptions);
 
       cy.layout(layoutConfig).run();
-      cy.fit(undefined, 42);
+      cy.fit(undefined, 44);
     }
   }, [nodes, edges, focusedNodeId, layoutMode, repoOrder]);
 
@@ -299,69 +320,61 @@ export function GraphCanvas({
   }, [selectedNodeId]);
 
   const handleFit = () => {
-    cyRef.current?.fit(undefined, 42);
+    cyRef.current?.fit(undefined, 44);
   };
 
   return (
-    <main className="relative flex-1 min-w-0 bg-[#0b0f14] overflow-hidden">
+    <main className="relative flex-1 min-w-0 bg-canvas overflow-hidden">
       <div ref={containerRef} id="graph-canvas" className="w-full h-full" />
 
       {/* Top Overlay: Telemetry Pill + Floating Controls */}
       <div className="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <div className="flex flex-wrap items-center gap-2 pointer-events-auto">
-          <div className="px-3 py-1.5 rounded-md bg-[#111821]/95 backdrop-blur-sm border border-[#243040] text-xs flex items-center gap-3 shadow-lg">
-            <span className="flex items-center gap-1.5 font-medium text-[#e6edf3]">
+          <div className="px-3 py-1.5 rounded-[var(--radius-sm)] bg-surface/92 backdrop-blur-md border border-border-subtle text-xs flex items-center gap-3 shadow-[var(--shadow-panel)]">
+            <span className="flex items-center gap-1.5 font-semibold text-ink-primary">
               {focusedNodeId ? (
                 <>
-                  <Crosshair className="w-3.5 h-3.5 text-amber-400" />
+                  <RiFocus3Fill className="w-3.5 h-3.5 text-bridge-400" />
                   <span>Blast Radius</span>
                 </>
               ) : (
                 <>
-                  <Network className="w-3.5 h-3.5 text-teal-400" />
+                  <RiNodeTree className="w-3.5 h-3.5 text-signal-400" />
                   <span>Architecture Overview</span>
                 </>
               )}
             </span>
             {metrics && (
-              <span className="flex items-center gap-2.5 text-[11px] font-mono text-[#8b9bb0]">
+              <span className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-ink-muted">
                 <span>{metrics.total_nodes} nodes</span>
                 <span>{metrics.total_edges} edges</span>
-                <span className="text-amber-300">{metrics.cross_repo_edges} cross-repo</span>
+                <span className="text-bridge-300">{metrics.cross_repo_edges} cross-repo</span>
                 <span>{metrics.query_time_ms}ms</span>
               </span>
             )}
           </div>
           {loading && (
-            <div className="px-2.5 py-1.5 rounded-md bg-[#111821]/95 border border-[#243040] text-[11px] font-mono text-teal-300">
+            <div className="px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-surface/92 border border-border-subtle text-[11px] font-mono text-cobalt-200">
               Querying graph...
             </div>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 pointer-events-auto">
-          {/* Direction Toggle */}
-          <div className="flex items-center rounded-md bg-[#111821]/95 border border-[#243040] p-0.5 shadow-lg">
-            {(['upstream', 'both', 'downstream'] as BlastDirection[]).map((dir) => (
-              <button
-                key={dir}
-                id={`direction-${dir}`}
-                type="button"
-                onClick={() => onDirectionChange(dir)}
-                className={`px-2.5 py-1 rounded text-[11px] font-medium capitalize transition-colors cursor-pointer ${
-                  direction === dir
-                    ? 'bg-teal-600 text-white'
-                    : 'text-[#8b9bb0] hover:text-[#e6edf3]'
-                }`}
-              >
-                {dir}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            tone="navy"
+            value={direction}
+            onChange={onDirectionChange}
+            className="bg-shell/95 backdrop-blur-md border-border-subtle shadow-[var(--shadow-panel)]"
+            options={[
+              { buttonId: 'direction-upstream', value: 'upstream', label: 'Upstream' },
+              { buttonId: 'direction-both', value: 'both', label: 'Both' },
+              { buttonId: 'direction-downstream', value: 'downstream', label: 'Downstream' },
+            ]}
+          />
 
-          {/* Hop Depth Slider */}
-          <div className="flex items-center gap-2 px-3 py-1 rounded-md bg-[#111821]/95 border border-[#243040] shadow-lg">
-            <span className="text-[11px] text-[#8b9bb0]">Depth</span>
+          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-[var(--radius-sm)] bg-surface/92 backdrop-blur-md border border-border-subtle shadow-[var(--shadow-panel)]">
+            <span className="text-[11px] font-medium text-ink-muted">Depth</span>
             <input
               id="hop-depth-slider"
               type="range"
@@ -369,64 +382,58 @@ export function GraphCanvas({
               max={6}
               value={depth}
               onChange={(e) => onDepthChange(Number(e.target.value))}
-              className="w-20 accent-teal-500 cursor-pointer"
+              className="rg-slider w-20"
             />
-            <span className="text-[11px] font-mono font-semibold text-teal-300 w-4 text-center">
+            <span className="text-[11px] font-mono font-semibold tabular-nums text-ink-primary w-4 text-center">
               {depth}
             </span>
           </div>
 
-          {/* Layout Switcher */}
-          <div className="flex items-center rounded-md bg-[#111821]/95 border border-[#243040] p-0.5 shadow-lg">
-            <button
-              id="layout-hierarchical"
-              type="button"
-              onClick={() => onLayoutModeChange('hierarchical')}
-              className={`px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
-                layoutMode === 'hierarchical'
-                  ? 'bg-[#1c2836] text-[#e6edf3]'
-                  : 'text-[#8b9bb0] hover:text-[#e6edf3]'
-              }`}
-            >
-              <GitBranch className="w-3 h-3" />
-              <span>Hierarchical</span>
-            </button>
-            <button
-              id="layout-force"
-              type="button"
-              onClick={() => onLayoutModeChange('force')}
-              className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
-                layoutMode === 'force'
-                  ? 'bg-[#1c2836] text-[#e6edf3]'
-                  : 'text-[#8b9bb0] hover:text-[#e6edf3]'
-              }`}
-            >
-              Force
-            </button>
-          </div>
+          <SegmentedControl
+            tone="cobalt"
+            value={layoutMode}
+            onChange={onLayoutModeChange}
+            className="bg-shell/95 backdrop-blur-md border-border-subtle shadow-[var(--shadow-panel)]"
+            options={[
+              {
+                buttonId: 'layout-hierarchical',
+                value: 'hierarchical',
+                label: 'Hierarchical',
+                icon: <RiGitBranchLine className="w-3.5 h-3.5" />,
+              },
+              {
+                buttonId: 'layout-force',
+                value: 'force',
+                label: 'Force',
+                icon: <RiShareLine className="w-3.5 h-3.5" />,
+              },
+            ]}
+          />
 
-          {/* Fit & Reset */}
-          <div className="flex items-center gap-1">
-            <button
+          <div className="flex items-center gap-1.5">
+            <Button
               id="fit-to-screen-button"
-              type="button"
+              size="icon"
+              variant="secondary"
               onClick={handleFit}
               title="Fit to screen"
-              className="p-1.5 rounded-md bg-[#111821]/95 border border-[#243040] text-[#8b9bb0] hover:text-[#e6edf3] shadow-lg cursor-pointer"
+              aria-label="Fit to screen"
+              className="shadow-[var(--shadow-panel)]"
             >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
+              <RiExpandDiagonalLine className="w-3.5 h-3.5" />
+            </Button>
             {focusedNodeId && (
-              <button
+              <Button
                 id="reset-overview-button"
-                type="button"
+                size="sm"
+                variant="secondary"
                 onClick={onResetOverview}
                 title="Back to Architecture Overview"
-                className="px-2.5 py-1.5 rounded-md bg-[#111821]/95 border border-[#243040] text-[11px] text-[#8b9bb0] hover:text-[#e6edf3] flex items-center gap-1 shadow-lg cursor-pointer"
+                leadingIcon={<RiRestartLine className="w-3.5 h-3.5" />}
+                className="shadow-[var(--shadow-panel)]"
               >
-                <RotateCcw className="w-3 h-3" />
-                <span>Overview</span>
-              </button>
+                Overview
+              </Button>
             )}
           </div>
         </div>
@@ -435,9 +442,9 @@ export function GraphCanvas({
       {/* Empty Canvas State */}
       {!loading && nodes.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <div className="max-w-sm text-center px-6 py-5 rounded-lg bg-[#111821]/90 border border-[#243040]">
-            <p className="text-sm font-medium text-[#e6edf3]">No Graph Nodes Loaded</p>
-            <p className="mt-1.5 text-xs text-[#7c8fa6]">
+          <div className="max-w-sm text-center px-6 py-5 rounded-[var(--radius-md)] bg-surface-subtle/95 border border-border-subtle shadow-[var(--shadow-panel)]">
+            <p className="text-sm font-semibold text-ink-primary">No Graph Nodes Loaded</p>
+            <p className="mt-1.5 text-xs text-ink-muted leading-relaxed">
               Register repositories using the top-right button or wait for indexing to complete.
             </p>
           </div>
@@ -445,18 +452,23 @@ export function GraphCanvas({
       )}
 
       {/* Bottom-Left Compact Legend */}
-      <div className="absolute bottom-3 left-3 px-3 py-1.5 rounded-md bg-[#111821]/90 border border-[#243040] text-[10px] font-mono text-[#8b9bb0] flex flex-wrap items-center gap-3 pointer-events-none">
+      <div className="absolute bottom-3 left-3 px-3 py-1.5 rounded-[var(--radius-sm)] bg-shell/92 backdrop-blur-sm border border-border-hairline text-[10px] font-mono text-ink-muted flex flex-wrap items-center gap-3 pointer-events-none">
         <span>⬡ API Route</span>
         <span>▢ UI Component</span>
         <span>● Function</span>
         <span>⯃ Class</span>
-        <span className="text-amber-300">- - Cross-Repo CALLS_API</span>
+        <span className="text-bridge-300">- - Cross-Repo CALLS_API</span>
         {focusedNodeId && (
-          <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#fbbf24]" /> Target
-            <span className="w-2 h-2 rounded-full bg-[#f43f5e] ml-1" /> Hop 1
-            <span className="w-2 h-2 rounded-full bg-[#fb923c] ml-1" /> Hop 2
-            <span className="w-2 h-2 rounded-full bg-[#38bdf8] ml-1" /> Hop 3+
+          <span className="flex items-center gap-2 pl-2 border-l border-border-hairline">
+            {BLAST_HOP_TOKENS.slice(0, 4).map((hop) => (
+              <span key={hop.hop} className="inline-flex items-center gap-1">
+                <span
+                  className="w-2 h-2 rounded-full"
+                  style={{ backgroundColor: hop.hex }}
+                />
+                <span>{hop.hop === 'Target (0)' ? 'Target' : hop.hop}</span>
+              </span>
+            ))}
           </span>
         )}
       </div>

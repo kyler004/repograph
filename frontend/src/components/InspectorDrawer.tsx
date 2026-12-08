@@ -1,20 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
 import { codeToTokens, type ThemedToken } from 'shiki';
 import {
-  Check,
-  ChevronRight,
-  Code2,
-  Copy,
-  Crosshair,
-  Sparkles,
-} from 'lucide-react';
+  RiArrowLeftSLine,
+  RiArrowRightSLine,
+  RiCheckLine,
+  RiCodeSSlashLine,
+  RiFileCopyLine,
+  RiFocus3Line,
+  RiSparkling2Fill,
+  RiSparkling2Line,
+} from '@remixicon/react';
 import { apiClient } from '../api/client';
 import type {
   BlastDirection,
   ImpactBriefResponse,
   SymbolSourceResponse,
 } from '../types/api';
-import { getNodeTypeLabel, getRiskBadgeClasses } from '../utils/graphTheme';
+import { getNodeTypeLabel, getRiskBadgeVariant } from '../utils/graphTheme';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  FieldLabel,
+  Kbd,
+  MetricTile,
+  Textarea,
+  UnderlineTabs,
+} from './ui';
 
 type InspectorTab = 'code' | 'ai';
 
@@ -146,158 +158,142 @@ export function InspectorDrawer({
 
   if (collapsed) {
     return (
-      <div className="w-10 shrink-0 border-l border-[#222f3e] bg-[#10161e] flex flex-col items-center py-3">
-        <button
+      <div className="w-10 shrink-0 border-l border-border-hairline bg-shell flex flex-col items-center py-3">
+        <Button
           id="expand-inspector-button"
-          type="button"
+          size="icon"
+          variant="ghost"
           onClick={onToggleCollapse}
           title="Expand Inspector"
-          className="p-1.5 rounded hover:bg-[#1a2432] text-[#8b9bb0] hover:text-[#e6edf3] cursor-pointer"
+          aria-label="Expand Inspector"
         >
-          <ChevronRight className="w-4 h-4 rotate-180" />
-        </button>
+          <RiArrowLeftSLine className="w-4 h-4" />
+        </Button>
       </div>
     );
   }
 
+  const crossRepoTotal = sourceData
+    ? sourceData.cross_repo_caller_count + sourceData.cross_repo_callee_count
+    : 0;
+
   return (
     <aside
       id="inspector-drawer"
-      className="w-[420px] shrink-0 border-l border-[#222f3e] bg-[#10161e] flex flex-col min-h-0"
+      className="w-[420px] shrink-0 border-l border-border-hairline bg-shell flex flex-col min-h-0"
     >
       {/* Header + Tabs */}
-      <div className="px-3 pt-2.5 pb-0 border-b border-[#222f3e]">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex items-center gap-1">
-            <button
-              id="inspector-tab-code"
-              type="button"
-              onClick={() => setActiveTab('code')}
-              className={`px-3 py-1.5 rounded-t text-xs font-medium flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'code'
-                  ? 'border-teal-400 text-[#e6edf3] bg-[#151e29]'
-                  : 'border-transparent text-[#8b9bb0] hover:text-[#e6edf3]'
-              }`}
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              <span>Symbol &amp; Code</span>
-            </button>
-            <button
-              id="inspector-tab-ai"
-              type="button"
-              onClick={() => setActiveTab('ai')}
-              className={`px-3 py-1.5 rounded-t text-xs font-medium flex items-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'ai'
-                  ? 'border-teal-400 text-[#e6edf3] bg-[#151e29]'
-                  : 'border-transparent text-[#8b9bb0] hover:text-[#e6edf3]'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>AI Impact Brief</span>
-            </button>
-          </div>
-          <button
-            id="collapse-inspector-button"
-            type="button"
-            onClick={onToggleCollapse}
-            title="Collapse Inspector"
-            className="p-1 rounded hover:bg-[#1a2432] text-[#7c8fa6] hover:text-[#e6edf3] cursor-pointer"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
+      <div className="px-4 pt-3 border-b border-border-hairline flex items-center justify-between gap-2">
+        <UnderlineTabs
+          className="border-b-0"
+          activeId={activeTab}
+          onChange={setActiveTab}
+          tabs={[
+            {
+              id: 'code',
+              buttonId: 'inspector-tab-code',
+              label: 'Symbol & Code',
+              icon: <RiCodeSSlashLine className="w-3.5 h-3.5" />,
+            },
+            {
+              id: 'ai',
+              buttonId: 'inspector-tab-ai',
+              label: 'AI Impact Brief',
+              icon: <RiSparkling2Line className="w-3.5 h-3.5" />,
+            },
+          ]}
+        />
+        <Button
+          id="collapse-inspector-button"
+          size="icon"
+          variant="ghost"
+          className="mb-1.5 h-7 w-7"
+          onClick={onToggleCollapse}
+          title="Collapse Inspector"
+          aria-label="Collapse Inspector"
+        >
+          <RiArrowRightSLine className="w-4 h-4" />
+        </Button>
       </div>
 
       {/* Drawer Content */}
       {!selectedNodeId ? (
         <div className="flex-1 flex items-center justify-center p-6 text-center">
           <div>
-            <Code2 className="w-8 h-8 text-[#36475c] mx-auto mb-2" />
-            <p className="text-xs font-medium text-[#c7d3e0]">No Symbol Selected</p>
-            <p className="mt-1 text-[11px] text-[#6e8197]">
-              Click any node on the canvas, search via ⌘K, or choose an item from Diagnostics to
-              inspect its exact source code and blast radius.
+            <RiCodeSSlashLine className="w-7 h-7 text-ink-subtle mx-auto mb-2.5" />
+            <p className="text-xs font-semibold text-ink-primary">No Symbol Selected</p>
+            <p className="mt-1.5 text-xs text-ink-muted leading-relaxed max-w-[260px] mx-auto">
+              Click any node on the canvas, search via <Kbd>⌘K</Kbd>, or choose an item from
+              Diagnostics to inspect its exact source code and blast radius.
             </p>
           </div>
         </div>
       ) : activeTab === 'code' ? (
         <div className="flex-1 flex flex-col min-h-0">
           {sourceLoading && (
-            <div className="p-4 text-xs text-[#8b9bb0]">Loading symbol details...</div>
+            <div className="p-4 text-xs text-ink-muted">Loading symbol details...</div>
           )}
           {sourceError && (
-            <div className="m-3 p-3 rounded bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-              {sourceError}
-            </div>
+            <AlertBanner tone="danger" title={sourceError} className="m-3" />
           )}
           {sourceData && !sourceLoading && (
             <>
-              <div className="p-3.5 border-b border-[#222f3e] space-y-2.5">
+              <div className="p-4 border-b border-border-hairline space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0b0f14] border border-[#2a394b] text-teal-300">
+                      <Badge variant="signal" mono>
                         {getNodeTypeLabel(sourceData.node_type)}
-                      </span>
-                      <span className="text-[11px] font-mono text-sky-300">
+                      </Badge>
+                      <span className="text-[11px] font-mono text-ink-muted">
                         {sourceData.repo_name}
                       </span>
                     </div>
-                    <h2 className="mt-1 text-sm font-semibold text-[#e6edf3] break-all">
+                    <h2 className="mt-1 text-sm font-semibold text-ink-primary break-all">
                       {sourceData.name}
                     </h2>
                   </div>
-                  <button
+                  <Button
                     id="focus-blast-radius-button"
-                    type="button"
+                    size="xs"
+                    variant="primary"
                     onClick={() => onFocusBlastRadius(sourceData.id)}
-                    className="shrink-0 px-2.5 py-1.5 rounded bg-teal-600 hover:bg-teal-500 text-[11px] font-medium text-white flex items-center gap-1 cursor-pointer"
+                    leadingIcon={<RiFocus3Line className="w-3.5 h-3.5" />}
+                    className="shrink-0"
                   >
-                    <Crosshair className="w-3 h-3" />
-                    <span>Blast Radius</span>
-                  </button>
+                    Blast Radius
+                  </Button>
                 </div>
 
                 {sourceData.normalized_route && (
-                  <div className="px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] font-mono text-amber-300 truncate">
+                  <div className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-bridge-500/10 border border-bridge-400/25 text-[11px] font-mono text-bridge-300 truncate">
                     {sourceData.normalized_route}
                   </div>
                 )}
 
-                <div className="text-[11px] font-mono text-[#7c8fa6] break-all">
+                <div className="text-[11px] font-mono tabular-nums text-ink-muted break-all">
                   {sourceData.file_path}:{sourceData.start_line}-{sourceData.end_line}
                 </div>
+              </div>
 
-                <div className="grid grid-cols-3 gap-1.5 pt-1">
-                  <div className="px-2 py-1.5 rounded bg-[#141b24] border border-[#222f3e]">
-                    <div className="text-[10px] text-[#6e8197]">Callers</div>
-                    <div className="text-xs font-mono font-semibold text-[#e6edf3]">
-                      {sourceData.caller_count}
-                    </div>
-                  </div>
-                  <div className="px-2 py-1.5 rounded bg-[#141b24] border border-[#222f3e]">
-                    <div className="text-[10px] text-[#6e8197]">Callees</div>
-                    <div className="text-xs font-mono font-semibold text-[#e6edf3]">
-                      {sourceData.callee_count}
-                    </div>
-                  </div>
-                  <div className="px-2 py-1.5 rounded bg-[#141b24] border border-[#222f3e]">
-                    <div className="text-[10px] text-[#6e8197]">Cross-Repo</div>
-                    <div className="text-xs font-mono font-semibold text-amber-300">
-                      {sourceData.cross_repo_caller_count + sourceData.cross_repo_callee_count}
-                    </div>
-                  </div>
-                </div>
+              <div className="grid grid-cols-3 divide-x divide-border-hairline border-b border-border-hairline bg-shell">
+                <MetricTile label="Callers" value={sourceData.caller_count} />
+                <MetricTile label="Callees" value={sourceData.callee_count} />
+                <MetricTile
+                  label="Cross-Repo"
+                  value={crossRepoTotal}
+                  tone={crossRepoTotal > 0 ? 'amber' : 'default'}
+                />
               </div>
 
               {/* Syntax-highlighted code viewer */}
               <div
                 id="source-code-viewer"
-                className="flex-1 overflow-auto bg-[#0b0f14] font-mono text-[12px] leading-[1.55] py-2"
+                className="flex-1 overflow-auto bg-canvas font-mono text-[12px] leading-[1.6] py-2.5"
               >
                 {(tokenLines.length > 0
                   ? tokenLines
-                  : sourceData.code.split('\n').map((line) => [{ content: line, color: '#e6edf3' }])
+                  : sourceData.code.split('\n').map((line) => [{ content: line, color: '#F5F7FA' }])
                 ).map((tokens, idx) => {
                   const lineNo = sourceData.context_start_line + idx;
                   const inTargetRange =
@@ -309,11 +305,11 @@ export function InspectorDrawer({
                       ref={isStartLine ? highlightLineRef : undefined}
                       className={`flex px-3 ${
                         inTargetRange
-                          ? 'bg-teal-500/12 border-l-2 border-teal-400'
+                          ? 'bg-signal-500/10 border-l-2 border-signal-400'
                           : 'border-l-2 border-transparent'
                       }`}
                     >
-                      <span className="w-10 shrink-0 select-none text-right pr-3 text-[#55667a] text-[11px]">
+                      <span className="w-10 shrink-0 select-none text-right pr-3 text-ink-subtle text-[11px] tabular-nums">
                         {lineNo}
                       </span>
                       <span className="whitespace-pre">
@@ -335,69 +331,61 @@ export function InspectorDrawer({
           )}
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
-          <div className="space-y-2">
-            <label className="block text-[11px] font-medium text-[#9fb0c4]">
-              Proposed Change Context (optional)
-            </label>
-            <textarea
-              id="impact-change-description"
-              rows={2}
-              value={changeDesc}
-              onChange={(e) => setChangeDesc(e.target.value)}
-              placeholder="e.g. Add required currency field to invoice payload..."
-              className="w-full px-3 py-2 rounded-md bg-[#0b0f14] border border-[#243040] text-xs text-[#e6edf3] placeholder-[#5a6b80] focus:outline-none focus:border-teal-500 resize-none"
-            />
-            <button
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="space-y-2.5">
+            <div>
+              <FieldLabel htmlFor="impact-change-description" optional>
+                Proposed Change Context
+              </FieldLabel>
+              <Textarea
+                id="impact-change-description"
+                rows={2}
+                value={changeDesc}
+                onChange={(e) => setChangeDesc(e.target.value)}
+                placeholder="e.g. Add required currency field to invoice payload..."
+              />
+            </div>
+            <Button
               id="generate-impact-brief-button"
-              type="button"
-              disabled={briefLoading}
+              variant="cobalt"
+              loading={briefLoading}
               onClick={handleGenerateBrief}
-              className="w-full py-2 rounded-md bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-xs font-medium text-white flex items-center justify-center gap-1.5 cursor-pointer"
+              leadingIcon={<RiSparkling2Fill className="w-3.5 h-3.5" />}
+              className="w-full"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{briefLoading ? 'Analyzing Subgraph...' : 'Generate Impact Brief'}</span>
-            </button>
+              {briefLoading ? 'Analyzing Subgraph...' : 'Generate Impact Brief'}
+            </Button>
           </div>
 
-          {briefError && (
-            <div className="p-3 rounded bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-              {briefError}
-            </div>
-          )}
+          {briefError && <AlertBanner tone="danger" title={briefError} />}
 
           {brief && (
-            <div id="impact-brief-result" className="space-y-3.5">
+            <div id="impact-brief-result" className="space-y-4">
               <div className="flex items-center justify-between gap-2">
-                <span
-                  id="impact-risk-badge"
-                  className={`px-2.5 py-1 rounded text-xs font-semibold ${getRiskBadgeClasses(
-                    brief.risk_level
-                  )}`}
-                >
+                <Badge id="impact-risk-badge" variant={getRiskBadgeVariant(brief.risk_level)}>
                   {brief.risk_level} Risk
-                </span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#141b24] border border-[#243040] text-[#8b9bb0]">
+                </Badge>
+                <Badge variant={brief.source_mode === 'llm' ? 'cobalt' : 'navy'} mono>
                   {brief.source_mode === 'llm' ? 'Antigravity AI' : 'Graph Rubric'}
-                </span>
+                </Badge>
               </div>
 
-              <p className="text-xs leading-relaxed text-[#c7d3e0]">{brief.summary}</p>
+              <p className="text-xs leading-relaxed text-ink-secondary">{brief.summary}</p>
 
               {brief.impacted_repositories.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6e8197]">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
                     Impacted Repositories
                   </div>
-                  <div className="grid grid-cols-1 gap-1.5">
+                  <div className="divide-y divide-border-hairline border-y border-border-hairline">
                     {brief.impacted_repositories.map((repo) => (
                       <div
                         key={repo.repo_name}
-                        className="px-3 py-2 rounded bg-[#141b24] border border-[#222f3e] flex items-center justify-between text-xs"
+                        className="py-2 flex items-center justify-between text-xs"
                       >
-                        <span className="font-medium text-[#e6edf3]">{repo.repo_name}</span>
-                        <span className="font-mono text-[11px] text-[#8b9bb0]">
-                          {repo.affected_nodes} symbols • {repo.affected_files} files
+                        <span className="font-medium text-ink-primary">{repo.repo_name}</span>
+                        <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                          {repo.affected_nodes} symbols · {repo.affected_files} files
                         </span>
                       </div>
                     ))}
@@ -406,14 +394,14 @@ export function InspectorDrawer({
               )}
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6e8197]">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
                   Breaking Risks
                 </div>
                 <ul className="space-y-1.5">
                   {brief.breaking_risks.map((risk, idx) => (
                     <li
                       key={idx}
-                      className="p-2.5 rounded bg-[#141b24] border border-[#222f3e] text-[11px] leading-relaxed text-[#c7d3e0]"
+                      className="p-3 rounded-[var(--radius-sm)] bg-surface-subtle border border-border-hairline text-xs leading-relaxed text-ink-secondary"
                     >
                       {risk}
                     </li>
@@ -423,19 +411,25 @@ export function InspectorDrawer({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6e8197]">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
                     PR Migration Checklist
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    size="xs"
+                    variant="ghost"
                     onClick={handleCopyChecklist}
-                    className="flex items-center gap-1 text-[11px] text-teal-400 hover:text-teal-300 cursor-pointer"
+                    leadingIcon={
+                      copied ? (
+                        <RiCheckLine className="w-3.5 h-3.5 text-signal-400" />
+                      ) : (
+                        <RiFileCopyLine className="w-3.5 h-3.5" />
+                      )
+                    }
                   >
-                    {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                    <span>{copied ? 'Copied' : 'Copy MD'}</span>
-                  </button>
+                    {copied ? 'Copied' : 'Copy MD'}
+                  </Button>
                 </div>
-                <pre className="p-3 rounded bg-[#0b0f14] border border-[#222f3e] text-[11px] font-mono text-[#c7d3e0] whitespace-pre-wrap leading-relaxed">
+                <pre className="p-3 rounded-[var(--radius-sm)] bg-canvas border border-border-hairline text-[11px] font-mono text-ink-secondary whitespace-pre-wrap leading-relaxed">
                   {brief.migration_checklist_markdown}
                 </pre>
               </div>

@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { RiCloseLine } from '@remixicon/react';
 import { apiClient } from '../api/client';
 import type { RepoItem } from '../types/api';
+import { AlertBanner, Button, FieldLabel, Input } from './ui';
 
 interface AddRepoModalProps {
   open: boolean;
@@ -48,115 +49,105 @@ export function AddRepoModal({ open, onClose, onRepoAdded }: AddRepoModalProps) 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center px-4"
+      className="fixed inset-0 z-50 bg-canvas/75 backdrop-blur-xs flex items-center justify-center px-4"
       onClick={onClose}
     >
       <div
         id="add-repo-modal"
-        className="w-full max-w-md rounded-lg bg-[#121922] border border-[#2a394b] shadow-2xl overflow-hidden"
+        className="w-full max-w-md rounded-[var(--radius-lg)] bg-surface border border-border-subtle shadow-[var(--shadow-modal)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#222f3e]">
-          <h2 className="text-sm font-semibold text-[#e6edf3]">Register Git Repository</h2>
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-border-hairline">
+          <h2 className="text-sm font-semibold text-ink-primary">Register Git Repository</h2>
           <button
             type="button"
             onClick={onClose}
-            className="text-[#6e8197] hover:text-[#e6edf3] cursor-pointer"
+            aria-label="Close modal"
+            className="p-1 rounded-[4px] text-ink-muted hover:text-ink-primary hover:bg-navy-50/[0.05] transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <RiCloseLine className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
-          {error && (
-            <div className="px-3 py-2 rounded bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
-              {error}
-            </div>
-          )}
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          {error && <AlertBanner tone="danger" title={error} />}
 
           <div>
-            <label className="block text-xs font-medium text-[#9fb0c4] mb-1">
-              Repository Name
-            </label>
-            <input
+            <FieldLabel htmlFor="repo-name-input">Repository Name</FieldLabel>
+            <Input
               id="repo-name-input"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. billing-api"
-              className="w-full px-3 py-2 rounded-md bg-[#0b0f14] border border-[#243040] text-sm text-[#e6edf3] focus:outline-none focus:border-teal-500"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#9fb0c4] mb-1">
-              Git Clone URL
-            </label>
-            <input
+            <FieldLabel htmlFor="repo-url-input">Git Clone URL</FieldLabel>
+            <Input
               id="repo-url-input"
               required
+              mono
               value={gitUrl}
               onChange={(e) => setGitUrl(e.target.value)}
               placeholder="https://github.com/org/repo.git or file:///..."
-              className="w-full px-3 py-2 rounded-md bg-[#0b0f14] border border-[#243040] text-sm font-mono text-[#e6edf3] focus:outline-none focus:border-teal-500"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#9fb0c4] mb-1">
-                Default Branch
-              </label>
-              <input
+              <FieldLabel htmlFor="repo-branch-input">Default Branch</FieldLabel>
+              <Input
+                id="repo-branch-input"
+                mono
                 value={defaultBranch}
                 onChange={(e) => setDefaultBranch(e.target.value)}
                 placeholder="main"
-                className="w-full px-3 py-2 rounded-md bg-[#0b0f14] border border-[#243040] text-sm font-mono text-[#e6edf3] focus:outline-none focus:border-teal-500"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#9fb0c4] mb-1">
-                Auth Token (optional)
-              </label>
-              <input
+              <FieldLabel htmlFor="repo-token-input" optional>
+                Auth Token
+              </FieldLabel>
+              <Input
+                id="repo-token-input"
                 type="password"
+                mono
                 value={authToken}
                 onChange={(e) => setAuthToken(e.target.value)}
                 placeholder="ghp_..."
-                className="w-full px-3 py-2 rounded-md bg-[#0b0f14] border border-[#243040] text-sm font-mono text-[#e6edf3] focus:outline-none focus:border-teal-500"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#9fb0c4] mb-1">
-              Webhook Secret (optional)
-            </label>
-            <input
+            <FieldLabel htmlFor="repo-webhook-input" optional>
+              Webhook Secret
+            </FieldLabel>
+            <Input
+              id="repo-webhook-input"
               type="password"
+              mono
               value={webhookSecret}
               onChange={(e) => setWebhookSecret(e.target.value)}
               placeholder="HMAC secret for GitHub/GitLab sync"
-              className="w-full px-3 py-2 rounded-md bg-[#0b0f14] border border-[#243040] text-sm font-mono text-[#e6edf3] focus:outline-none focus:border-teal-500"
             />
           </div>
 
           <div className="pt-2 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 rounded-md border border-[#243040] text-xs font-medium text-[#8b9bb0] hover:text-[#e6edf3] cursor-pointer"
-            >
+            <Button variant="ghost" size="sm" onClick={onClose}>
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               id="submit-add-repo"
               type="submit"
-              disabled={submitting}
-              className="px-4 py-1.5 rounded-md bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
+              variant="primary"
+              size="sm"
+              loading={submitting}
             >
               {submitting ? 'Registering...' : 'Register & Index'}
-            </button>
+            </Button>
           </div>
         </form>
       </div>
