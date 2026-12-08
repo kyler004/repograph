@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { RiCloseLine, RiSearchLine } from '@remixicon/react';
 import { apiClient } from '../api/client';
 import type { NodeType, RepoItem, SymbolSearchItem } from '../types/api';
 import { getNodeTypeLabel, getRepoColor } from '../utils/graphTheme';
+import { Badge, Kbd, Select } from './ui';
 
 interface SymbolSearchModalProps {
   open: boolean;
@@ -89,17 +90,17 @@ export function SymbolSearchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-start justify-center pt-[10vh] px-4"
+      className="fixed inset-0 z-50 bg-canvas/75 backdrop-blur-xs flex items-start justify-center pt-[10vh] px-4"
       onClick={onClose}
     >
       <div
         id="symbol-search-modal"
-        className="w-full max-w-2xl rounded-lg bg-[#121922] border border-[#2a394b] shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl rounded-[var(--radius-lg)] bg-surface border border-border-subtle shadow-[var(--shadow-modal)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-[#222f3e]">
-          <Search className="w-4 h-4 text-teal-400 shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-border-hairline">
+          <RiSearchLine className="w-4 h-4 text-ink-muted shrink-0" />
           <input
             ref={inputRef}
             id="symbol-search-input"
@@ -107,24 +108,24 @@ export function SymbolSearchModal({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Fuzzy search functions, components, classes, or routes (e.g. create_invoice)..."
-            className="w-full bg-transparent text-sm text-[#e6edf3] placeholder-[#6e8197] focus:outline-none"
+            className="w-full bg-transparent text-sm text-ink-primary placeholder:text-ink-subtle focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-[#6e8197] hover:text-[#e6edf3] cursor-pointer"
+            className="p-1 rounded-[4px] text-ink-muted hover:text-ink-primary hover:bg-navy-50/[0.05] transition-colors cursor-pointer"
             aria-label="Close search"
           >
-            <X className="w-4 h-4" />
+            <RiCloseLine className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-[#0e141b] border-b border-[#222f3e]">
-          <select
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-shell border-b border-border-hairline">
+          <Select
             aria-label="Filter by repository"
             value={repoFilter}
             onChange={(e) => setRepoFilter(e.target.value)}
-            className="bg-[#151e29] border border-[#243040] rounded px-2 py-1 text-xs text-[#c7d3e0] focus:outline-none"
+            className="h-8 text-xs"
           >
             <option value="">All Repositories</option>
             {repos.map((r) => (
@@ -132,7 +133,7 @@ export function SymbolSearchModal({
                 {r.name}
               </option>
             ))}
-          </select>
+          </Select>
 
           <div className="flex items-center gap-1 flex-wrap">
             {TYPE_OPTIONS.map((opt) => (
@@ -140,10 +141,10 @@ export function SymbolSearchModal({
                 key={opt.label}
                 type="button"
                 onClick={() => setTypeFilter(opt.value)}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`px-2 py-1 rounded-[5px] text-[11px] font-medium transition-colors cursor-pointer border ${
                   typeFilter === opt.value
-                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
-                    : 'text-[#8b9bb0] hover:text-[#e6edf3] border border-transparent'
+                    ? 'bg-cobalt-600/22 text-ink-primary border-cobalt-400/30'
+                    : 'text-ink-muted hover:text-ink-primary border-transparent hover:bg-navy-50/[0.04]'
                 }`}
               >
                 {opt.label}
@@ -152,12 +153,14 @@ export function SymbolSearchModal({
           </div>
         </div>
 
-        <div className="max-h-96 overflow-y-auto divide-y divide-[#1b2531]">
+        <div className="max-h-96 overflow-y-auto divide-y divide-border-hairline">
           {loading && results.length === 0 && (
-            <div className="px-4 py-8 text-center text-xs text-[#6e8197]">Searching index...</div>
+            <div className="px-4 py-8 text-center text-xs text-ink-muted">
+              Searching index...
+            </div>
           )}
           {!loading && results.length === 0 && (
-            <div className="px-4 py-8 text-center text-xs text-[#6e8197]">
+            <div className="px-4 py-8 text-center text-xs text-ink-muted">
               No matching symbols found.
             </div>
           )}
@@ -174,38 +177,38 @@ export function SymbolSearchModal({
                   onClose();
                 }}
                 className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                  selected ? 'bg-[#1a2432]' : 'hover:bg-[#151e29]'
+                  selected ? 'bg-surface-raised' : 'hover:bg-surface-subtle'
                 }`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#0b0f14] border border-[#273547] text-teal-300 shrink-0">
+                    <Badge variant="navy" mono className="shrink-0">
                       {getNodeTypeLabel(item.node_type)}
-                    </span>
-                    <span className="text-sm font-medium text-[#e6edf3] truncate">
+                    </Badge>
+                    <span className="text-sm font-medium text-ink-primary truncate">
                       {item.name}
                     </span>
                     {item.normalized_route && (
-                      <span className="text-[11px] font-mono text-amber-300 truncate">
+                      <span className="text-[11px] font-mono text-bridge-300 truncate">
                         {item.normalized_route}
                       </span>
                     )}
                   </div>
-                  <div className="mt-1 flex items-center gap-2 text-[11px] font-mono text-[#7c8fa6] truncate">
-                    <span className="flex items-center gap-1 shrink-0">
+                  <div className="mt-1 flex items-center gap-2 text-[11px] font-mono tabular-nums text-ink-muted truncate">
+                    <span className="flex items-center gap-1.5 shrink-0">
                       <span
                         className="w-1.5 h-1.5 rounded-full"
                         style={{ backgroundColor: repoColor }}
                       />
                       {item.repo_name}
                     </span>
-                    <span>•</span>
+                    <span className="text-ink-subtle">·</span>
                     <span className="truncate">
                       {item.file_path}:{item.start_line}
                     </span>
                   </div>
                 </div>
-                <span className="text-[11px] font-mono text-[#6e8197] shrink-0">Enter ↵</span>
+                <Kbd className="shrink-0">↵</Kbd>
               </button>
             );
           })}
