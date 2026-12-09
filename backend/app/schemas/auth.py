@@ -1,12 +1,25 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 UserRole = Literal["admin", "viewer"]
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_email(value: str) -> str:
+    cleaned = value.strip().lower()
+    if len(cleaned) > 255 or not _EMAIL_RE.match(cleaned):
+        raise ValueError("Invalid email address format")
+    return cleaned
+
+
+ValidatedEmail = Annotated[str, AfterValidator(_validate_email)]
 
 
 class AuthStatusOut(BaseModel):
@@ -15,18 +28,18 @@ class AuthStatusOut(BaseModel):
 
 
 class SetupAdminRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=128)
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
     password: str = Field(min_length=1, max_length=128)
 
 
 class RegisterRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=128)
 
@@ -55,7 +68,7 @@ class AuthTokenResponse(BaseModel):
 
 
 class UserCreateRequest(BaseModel):
-    email: EmailStr
+    email: ValidatedEmail
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=128)
     role: UserRole = "viewer"
