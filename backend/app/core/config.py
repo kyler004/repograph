@@ -1,6 +1,12 @@
+import json
 from functools import lru_cache
 from pathlib import Path
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Annotated, Any
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_DEFAULT_DEV_JWT_SECRET = "dev-insecure-jwt-secret-change-me-in-production-32bytes"
 
 
 class Settings(BaseSettings):
@@ -13,6 +19,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "RepoGraph API"
     APP_VERSION: str = "1.0.0"
     API_V1_PREFIX: str = "/api/v1"
+    APP_ENV: str = "development"  # development | production
 
     DATABASE_URL: str = "postgresql+asyncpg://repograph:repograph@localhost:5432/repograph"
     SYNC_DATABASE_URL: str = "postgresql+psycopg://repograph:repograph@localhost:5432/repograph"
@@ -25,7 +32,43 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str | None = None
     OPENAI_API_KEY: str | None = None
 
-    CORS_ORIGINS: list[str] = ["*"]
+    JWT_SECRET_KEY: str = _DEFAULT_DEV_JWT_SECRET
+    SECRET_ENCRYPTION_KEY: str = ""
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    COOKIE_SECURE: bool = False
+    ALLOW_SELF_REGISTRATION: bool = False
+    BOOTSTRAP_ADMIN_EMAIL: str | None = None
+    BOOTSTRAP_ADMIN_PASSWORD: str | None = None
+
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://localhost:5173"]
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                parsed = json.loads(stripped)
+                if isinstance(parsed, list):
+                    return [str(v).strip() for v in parsed if str(v).strip()]
+            return [part.strip() for part in stripped.split(",") if part.strip()]
+        if isinstance(value, list):
+            return [str(v).strip() for v in value if str(v).strip()]
+        return ["http://localhost:3000", "http://localhost:5173"]
+
+    def validate_production_secrets(self) -> None:
+        if self.APP_ENV.lower() == "production":
+            if self.JWT_SECRET_KEY == _DEFAULT_DEV_JWT_SECRET or len(self.JWT_SECRET_KEY) < 32:
+                raise RuntimeError(
+                    "APP_ENV=production requires JWT_SECRET_KEY to be set (>= 32 characters)."
+                )
+            if not self.SECRET_ENCRYPTION_KEY:
+                raise RuntimeError(
+                    "APP_ENV=production requires SECRET_ENCRYPTION_KEY to be set."
+                )
 
     def resolve_antigravity_dir(self) -> Path:
         if self.ANTIGRAVITY_DIR:

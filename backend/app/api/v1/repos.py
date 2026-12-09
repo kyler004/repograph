@@ -9,7 +9,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.crypto import encrypt_secret
 from app.core.database import get_async_session
+from app.core.deps import AuthPrincipal, require_admin, require_user
 from app.indexer.tasks import index_repository_task
 from app.models.graph import GraphEdge, GraphNode
 from app.models.repository import IndexRun, Repository
@@ -62,6 +64,7 @@ async def _build_repo_out(session: AsyncSession, repo: Repository) -> RepoOut:
 @router.post("", response_model=RepoOut, status_code=status.HTTP_201_CREATED)
 async def register_repository(
     payload: RepoCreate,
+    _principal: AuthPrincipal = Depends(require_admin),
     session: AsyncSession = Depends(get_async_session),
 ) -> RepoOut:
     existing = await session.scalar(
@@ -77,8 +80,8 @@ async def register_repository(
         name=payload.name.strip(),
         git_url=payload.git_url.strip(),
         default_branch=payload.default_branch.strip(),
-        auth_token=payload.auth_token,
-        webhook_secret=payload.webhook_secret,
+        auth_token=encrypt_secret(payload.auth_token),
+        webhook_secret=encrypt_secret(payload.webhook_secret),
         status="pending",
     )
     session.add(repo)
@@ -100,6 +103,7 @@ async def register_repository(
 
 @router.get("", response_model=list[RepoOut])
 async def list_repositories(
+    _principal: AuthPrincipal = Depends(require_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> list[RepoOut]:
     repos = list(
@@ -114,6 +118,7 @@ async def list_repositories(
 @router.get("/{repo_id}/runs", response_model=list[IndexRunOut])
 async def list_repository_runs(
     repo_id: UUID,
+    _principal: AuthPrincipal = Depends(require_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> list[IndexRunOut]:
     repo = await session.get(Repository, repo_id)
@@ -152,6 +157,7 @@ async def list_repository_runs(
 async def trigger_reindex(
     repo_id: UUID,
     payload: ReindexRequest | None = None,
+    _principal: AuthPrincipal = Depends(require_admin),
     session: AsyncSession = Depends(get_async_session),
 ) -> IndexRunOut:
     repo = await session.get(Repository, repo_id)
@@ -189,6 +195,7 @@ async def trigger_reindex(
 @router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_repository(
     repo_id: UUID,
+    _principal: AuthPrincipal = Depends(require_admin),
     session: AsyncSession = Depends(get_async_session),
 ) -> Response:
     repo = await session.get(Repository, repo_id)

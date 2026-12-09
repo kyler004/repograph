@@ -6,10 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
+from app.core.deps import require_user
 from app.schemas.graph import SymbolSearchItem, SymbolSourceOut
 from app.services.graph_service import get_symbol_source, search_symbols
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 @router.get("/search", response_model=list[SymbolSearchItem])

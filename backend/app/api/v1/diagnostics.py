@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
+from app.core.deps import require_user
 from app.schemas.diagnostics import BridgesResponse, CyclesResponse, OrphansResponse
 from app.services.diagnostics_service import (
     get_cross_repo_bridges,
@@ -13,7 +14,7 @@ from app.services.diagnostics_service import (
     get_orphans,
 )
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_user)])
 
 
 @router.get("/orphans", response_model=OrphansResponse)

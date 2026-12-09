@@ -208,3 +208,64 @@ export interface ImpactBriefResponse {
   total_impacted_nodes: number;
   cross_repo_edges: number;
 }
+
+export type UserRole = 'admin' | 'viewer';
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  display_name: string;
+  role: UserRole;
+  auth_provider: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthStatusResponse {
+  setup_required: boolean;
+  allow_self_registration: boolean;
+}
+
+export interface AuthTokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: AuthUser;
+}
+
+export interface ApiKeyItem {
+  id: string;
+  user_id: string;
+  name: string;
+  key_prefix: string;
+  scope_role: UserRole;
+  expires_at: string | null;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface ApiKeyCreatedResponse extends ApiKeyItem {
+  api_key: string;
+}
+
+export interface ApiKeyCreatePayload {
+  name: string;
+  scope_role: UserRole;
+  expires_in_days: number | null;
+}
+
+export interface UserCreatePayload {
+  email: string;
+  display_name: string;
+  password: string;
+  role: UserRole;
+}
+
+export interface UserUpdatePayload {
+  display_name?: string;
+  role?: UserRole;
+  is_active?: boolean;
+  password?: string;
+}

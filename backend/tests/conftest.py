@@ -70,7 +70,7 @@ def clean_db(ensure_schema: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     celery_app.conf.task_always_eager = True
 
     with SyncSessionLocal() as session:
-        session.execute(text("TRUNCATE TABLE repositories CASCADE;"))
+        session.execute(text("TRUNCATE TABLE repositories, users CASCADE;"))
         session.commit()
 
     yield storage_dir
@@ -91,11 +91,58 @@ def fixture_git_repos(clean_db: Path, tmp_path: Path) -> dict[str, Path]:
 
 
 @pytest.fixture
-async def async_client(clean_db: Path) -> AsyncGenerator[AsyncClient, None]:
+async def anon_client(clean_db: Path) -> AsyncGenerator[AsyncClient, None]:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
     await async_engine.dispose()
+
+
+@pytest.fixture
+async def admin_client(clean_db: Path) -> AsyncGenerator[AsyncClient, None]:
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/auth/setup",
+            json={
+                "email": "admin@repograph.local",
+                "display_name": "Admin User",
+                "password": "AdminPassword123!",
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        token = resp.json()["access_token"]
+        client.headers["Authorization"] = f"Bearer {token}"
+        yield client
+    await async_engine.dispose()
+
+
+@pytest.fixture
+async def viewer_client(admin_client: AsyncClient) -> AsyncGenerator[AsyncClient, None]:
+    create_resp = await admin_client.post(
+        "/api/v1/users",
+        json={
+            "email": "viewer@repograph.local",
+            "display_name": "Viewer User",
+            "password": "ViewerPassword123!",
+            "role": "viewer",
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        login_resp = await client.post(
+            "/api/v1/auth/login",
+            json={
+                "email": "viewer@repograph.local",
+                "password": "ViewerPassword123!",
+            },
+        )
+        assert login_resp.status_code == 200, login_resp.text
+        token = login_resp.json()["access_token"]
+        client.headers["Authorization"] = f"Bearer {token}"
+        yield client
 
 
 @pytest.fixture

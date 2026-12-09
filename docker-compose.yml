@@ -30,6 +30,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     environment:
+      APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
       SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
       REDIS_URL: redis://redis:6379/0
@@ -37,6 +38,13 @@ services:
       ANTIGRAVITY_DIR: /app/.antigravity
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-insecure-jwt-secret-change-me-in-production-32bytes}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      ALLOW_SELF_REGISTRATION: ${ALLOW_SELF_REGISTRATION:-false}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       RUN_MIGRATIONS: "true"
     ports:
       - "8000:8000"
@@ -60,11 +68,14 @@ services:
       dockerfile: Dockerfile
     command: ["celery", "-A", "app.core.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
     environment:
+      APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
       SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
       REDIS_URL: redis://redis:6379/0
       REPO_STORAGE_DIR: /var/data/repograph/repos
       ANTIGRAVITY_DIR: /app/.antigravity
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-insecure-jwt-secret-change-me-in-production-32bytes}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
       RUN_MIGRATIONS: "false"
     volumes:
       - repograph_repos:/var/data/repograph/repos

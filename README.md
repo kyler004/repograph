@@ -9,19 +9,19 @@
 ```text
 +-----------------------------------------------------------------------+
 |                        React + TypeScript Client                      |
-|  [Fuzzy Search]  [Cytoscape.js Graph Canvas]  [Code & AI Drawer]      |
+|  [Auth & API Keys] [Fuzzy Search] [Cytoscape Canvas] [Code/AI Drawer] |
 +-----------------------------------+-----------------------------------+
-                                    | REST / JSON
+                                    | REST / JSON (JWT + HttpOnly Cookie)
 +-----------------------------------v-----------------------------------+
 |                           FastAPI Gateway                             |
-|  /repos   /symbols   /graph/blast-radius   /diagnostics   /ai/brief   |
+|  /auth  /api-keys  /users  /repos  /symbols  /graph  /diagnostics /ai |
 +-----------------+-----------------------------------+-----------------+
                   | Enqueue Job                       | Frontier BFS / CTE
 +-----------------v-----------------+ +---------------v-----------------+
 |      Redis + Celery Workers       | |     PostgreSQL 16 Database      |
-|  1. Git Clone / Diff Fetcher      | |  - repositories & index_runs    |
-|  2. Tree-sitter AST Parser        | |  - graph_nodes (GIN pg_trgm)    |
-|  3. Cross-Repo Contract Linker    | |  - graph_edges (Adjacency)      |
+|  1. Git Clone / Diff Fetcher      | |  - users, refresh_tokens, keys  |
+|  2. Tree-sitter AST Parser        | |  - repositories & index_runs    |
+|  3. Cross-Repo Contract Linker    | |  - graph_nodes & graph_edges    |
 +-----------------------------------+ +---------------------------------+
 ```
 
@@ -41,30 +41,64 @@ docker compose up -d --build
 python3 scripts/seed_demo.py
 ```
 
+*(On first run, `seed_demo.py` initializes the first admin account `admin@repograph.local` / `RepoGraphAdmin123!`, or you can complete setup directly in the web UI.)*
+
 3. Open the UI at `http://localhost:3000` (API docs available at `http://localhost:8000/docs`).
+
+---
+
+## Authentication, RBAC & API Keys
+
+RepoGraph enforces authentication across all workspace and graph endpoints using:
+- **Email/Password + JWT Sessions:** Argon2id password hashing, 15-minute HS256 bearer access tokens kept in memory on the client, and 7-day `HttpOnly` rotating refresh cookies with reuse/family revocation.
+- **Role-Based Access Control (`admin` | `viewer`):**
+  - `admin`: Register/reindex/delete repositories, manage users (`/api/v1/users`), and mint `admin`-scoped API keys.
+  - `viewer`: Read repositories, search symbols, inspect source snippets, explore blast-radius subgraphs, run diagnostics, and generate AI impact briefs.
+- **Personal API Keys (`rg_...`):** Manage keys under **Account → API Keys** (`/api/v1/api-keys`). Authenticate CI/automation requests with `X-API-Key: rg_...` or `Authorization: Bearer rg_...`.
+- **At-Rest Secret Encryption:** Repository `auth_token` and `webhook_secret` values are Fernet-encrypted (`enc:v1:...`) in PostgreSQL.
+
+### Key Security Environment Variables
+
+| Variable | Default (Dev) | Notes |
+| :--- | :--- | :--- |
+| `APP_ENV` | `development` | Set to `production` to enforce non-default secrets |
+| `JWT_SECRET_KEY` | dev fallback | Required `>= 32` chars in production (must match on `api` & `worker`) |
+| `SECRET_ENCRYPTION_KEY` | derived in dev | Fernet key for `auth_token` / `webhook_secret` (must match on `api` & `worker`) |
+| `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Explicit allowed origins for credentialed requests |
+| `COOKIE_SECURE` | `false` | Set `true` behind HTTPS in production |
+| `ALLOW_SELF_REGISTRATION` | `false` | Set `true` to allow public `viewer` signup |
+| `BOOTSTRAP_ADMIN_EMAIL` | unset | Optional zero-touch initial admin email |
+| `BOOTSTRAP_ADMIN_PASSWORD` | unset | Optional zero-touch initial admin password |
 
 ---
 
 ## REST API Summary
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `POST` | `/api/v1/repos` | Register a repository and enqueue an initial indexing job |
-| `GET` | `/api/v1/repos` | List repositories with node/edge/endpoint counts and status |
-| `GET` | `/api/v1/repos/{repo_id}/runs` | List indexing run history for a repository |
-| `POST` | `/api/v1/repos/{repo_id}/reindex` | Trigger an incremental or full re-index |
-| `DELETE` | `/api/v1/repos/{repo_id}` | Remove a repository and cascade-delete its graph |
-| `GET` | `/api/v1/symbols/search` | Fuzzy `pg_trgm` symbol search (`q`, `repo_id`, `type`) |
-| `GET` | `/api/v1/symbols/{node_id}/source` | Read disk-backed source snippet & caller/callee metrics |
-| `GET` | `/api/v1/graph/blast-radius` | N-hop (`1..6`) upstream/downstream/bidirectional traversal |
-| `GET` | `/api/v1/graph/shortest-path` | Shortest directed dependency chain between two symbols |
-| `GET` | `/api/v1/graph/overview` | Initial multi-repo architecture overview subgraph |
-| `GET` | `/api/v1/diagnostics/orphans` | Uncalled backend endpoints and dead internal functions |
-| `GET` | `/api/v1/diagnostics/cycles` | Strongly connected component cycles across files |
-| `GET` | `/api/v1/diagnostics/bridges` | Cross-repository `CALLS_API` contract edges |
-| `POST` | `/api/v1/ai/impact-brief` | Generate structured breaking-change risk & PR checklist |
-| `POST` | `/api/v1/webhooks/github` | GitHub `push` & `pull_request` incremental sync trigger |
-| `POST` | `/api/v1/webhooks/gitlab` | GitLab `Push Hook` & `Merge Request Hook` sync trigger |
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/auth/status` | Public | Check whether initial admin setup is required |
+| `POST` | `/api/v1/auth/setup` | Public (1st user) | Create initial `admin` user and start session |
+| `POST` | `/api/v1/auth/login` | Public | Sign in with email/password |
+| `POST` | `/api/v1/auth/refresh` | Public (cookie) | Rotate `HttpOnly` refresh token and issue new JWT |
+| `POST` | `/api/v1/auth/logout` | Public (cookie) | Revoke refresh token family and clear cookie |
+| `GET` | `/api/v1/auth/me` | Authenticated | Current user profile & effective role |
+| `POST` | `/api/v1/auth/change-password` | Authenticated | Change password and revoke active refresh sessions |
+| `GET/POST/DELETE` | `/api/v1/api-keys` | Authenticated | List, create (`rg_...`), or revoke personal API keys |
+| `GET/POST/PATCH/DELETE` | `/api/v1/users` | `admin` | Manage workspace users and roles |
+| `POST` | `/api/v1/repos` | `admin` | Register a repository and enqueue indexing |
+| `GET` | `/api/v1/repos` | Authenticated | List repositories with node/edge/endpoint counts |
+| `GET` | `/api/v1/repos/{repo_id}/runs` | Authenticated | List indexing run history |
+| `POST` | `/api/v1/repos/{repo_id}/reindex` | `admin` | Trigger incremental or full re-index |
+| `DELETE` | `/api/v1/repos/{repo_id}` | `admin` | Remove repository and cascade-delete graph |
+| `GET` | `/api/v1/symbols/search` | Authenticated | Fuzzy `pg_trgm` symbol search |
+| `GET` | `/api/v1/symbols/{node_id}/source` | Authenticated | Disk-backed source snippet & caller/callee metrics |
+| `GET` | `/api/v1/graph/blast-radius` | Authenticated | N-hop (`1..6`) traversal |
+| `GET` | `/api/v1/graph/shortest-path` | Authenticated | Shortest directed path between symbols |
+| `GET` | `/api/v1/graph/overview` | Authenticated | Multi-repo architecture overview subgraph |
+| `GET` | `/api/v1/diagnostics/*` | Authenticated | Orphans, cycles, and cross-repo bridges |
+| `POST` | `/api/v1/ai/impact-brief` | Authenticated | Breaking-change severity & PR migration checklist |
+| `POST` | `/api/v1/webhooks/github` | HMAC-SHA256 | GitHub `push` & `pull_request` incremental sync |
+| `POST` | `/api/v1/webhooks/gitlab` | `X-Gitlab-Token` | GitLab `Push Hook` & `Merge Request Hook` sync |
 
 ---
 
