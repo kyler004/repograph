@@ -1,21 +1,74 @@
 from __future__ import annotations
 
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 from app.api.v1 import api_router
 from app.core.config import get_settings
-from app.core.database import async_engine
+from app.core.database import AsyncSessionLocal, async_engine
+from app.core.security import hash_password, normalize_email
+from app.models.auth import User
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
+
+_BOOTSTRAP_LOCK_KEY = 72839104
+
+
+async def _bootstrap_initial_admin() -> None:
+    if not settings.BOOTSTRAP_ADMIN_EMAIL or not settings.BOOTSTRAP_ADMIN_PASSWORD:
+        return
+
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_id)"),
+            {"lock_id": _BOOTSTRAP_LOCK_KEY},
+        )
+        user_count = await session.scalar(select(func.count(User.id))) or 0
+        if user_count == 0:
+            email_norm = normalize_email(settings.BOOTSTRAP_ADMIN_EMAIL)
+            session.add(
+                User(
+                    email=email_norm,
+                    display_name="Admin",
+                    password_hash=hash_password(settings.BOOTSTRAP_ADMIN_PASSWORD),
+                    role="admin",
+                    auth_provider="local",
+                    is_active=True,
+                )
+            )
+            await session.commit()
+            logger.info("Bootstrapped initial admin user: %s", email_norm)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings.validate_production_secrets()
+    if settings.APP_ENV.lower() != "production" and settings.JWT_SECRET_KEY.startswith(
+        "dev-insecure-"
+    ):
+        logger.warning(
+            "Using development JWT/encryption fallback keys; set JWT_SECRET_KEY and "
+            "SECRET_ENCRYPTION_KEY in production."
+        )
+    try:
+        await _bootstrap_initial_admin()
+    except Exception as exc:
+        logger.warning("Skipped bootstrap admin check on startup: %s", exc)
+    yield
+
 
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     docs_url="/docs",
     openapi_url="/openapi.json",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.crypto import decrypt_secret
 from app.core.database import get_async_session
 from app.indexer.tasks import index_repository_task
 from app.models.repository import IndexRun, Repository
@@ -74,11 +75,12 @@ async def github_webhook(
     if repo is None:
         return {"status": "ignored", "reason": "repository_not_registered"}
 
-    if repo.webhook_secret:
+    secret = decrypt_secret(repo.webhook_secret)
+    if secret:
         if not x_hub_signature_256 or not x_hub_signature_256.startswith("sha256="):
             raise HTTPException(status_code=401, detail="Missing webhook signature")
         expected = "sha256=" + hmac.new(
-            repo.webhook_secret.encode("utf-8"), raw_body, hashlib.sha256
+            secret.encode("utf-8"), raw_body, hashlib.sha256
         ).hexdigest()
         if not hmac.compare_digest(expected, x_hub_signature_256):
             raise HTTPException(status_code=401, detail="Invalid webhook signature")
@@ -118,8 +120,9 @@ async def gitlab_webhook(
     if repo is None:
         return {"status": "ignored", "reason": "repository_not_registered"}
 
-    if repo.webhook_secret:
-        if not x_gitlab_token or not hmac.compare_digest(repo.webhook_secret, x_gitlab_token):
+    secret = decrypt_secret(repo.webhook_secret)
+    if secret:
+        if not x_gitlab_token or not hmac.compare_digest(secret, x_gitlab_token):
             raise HTTPException(status_code=401, detail="Invalid GitLab webhook token")
 
     run = IndexRun(repo_id=repo.id, trigger="webhook", status="queued")

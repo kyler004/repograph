@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.crypto import decrypt_secret
 from app.indexer.contract_linker import stitch_cross_repo_contracts
 from app.indexer.git_sync import discover_files_with_hashes, sync_repository
 from app.indexer.python_parser import parse_python_file
@@ -65,7 +66,7 @@ def index_repository(
             repo_id=repo.id,
             git_url=repo.git_url,
             default_branch=repo.default_branch,
-            auth_token=repo.auth_token,
+            auth_token=decrypt_secret(repo.auth_token),
             storage_dir=settings.REPO_STORAGE_DIR,
         )
         run.commit_sha = commit_sha
