@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
+import { RiLoader4Line } from '@remixicon/react';
 import { apiClient } from './api/client';
 import { AddRepoModal } from './components/AddRepoModal';
 import { GraphCanvas } from './components/GraphCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
+import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { SymbolSearchModal } from './components/SymbolSearchModal';
 import { TopNavBar } from './components/TopNavBar';
 import { AlertBanner } from './components/ui';
+import { useAuth } from './context/AuthContext';
+import { AuthPage } from './pages/AuthPage';
 import type {
   BlastDirection,
   BlastRadiusMetrics,
@@ -22,6 +26,8 @@ import type {
 } from './types/api';
 
 export function App() {
+  const { user, isAdmin, loading: authLoading, logout } = useAuth();
+
   const [repos, setRepos] = useState<RepoItem[]>([]);
   const [selectedRepoFilter, setSelectedRepoFilter] = useState<string | null>(null);
 
@@ -43,10 +49,12 @@ export function App() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [addRepoOpen, setAddRepoOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const loadMetadata = useCallback(async () => {
+    if (!user) return;
     try {
       const [repoList, orphanData, cycleData, bridgeData] = await Promise.all([
         apiClient.listRepos(),
@@ -62,9 +70,10 @@ export function App() {
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Failed to load workspace data');
     }
-  }, [selectedRepoFilter]);
+  }, [user, selectedRepoFilter]);
 
   const loadGraph = useCallback(async () => {
+    if (!user) return;
     setGraphLoading(true);
     setBannerError(null);
     try {
@@ -79,18 +88,33 @@ export function App() {
     } finally {
       setGraphLoading(false);
     }
-  }, [focusedNodeId, direction, depth, selectedRepoFilter]);
+  }, [user, focusedNodeId, direction, depth, selectedRepoFilter]);
 
   useEffect(() => {
-    loadMetadata();
-  }, [loadMetadata]);
+    if (user) {
+      loadMetadata();
+    } else {
+      setRepos([]);
+      setNodes([]);
+      setEdges([]);
+      setMetrics(null);
+      setFocusedNodeId(null);
+      setSelectedNodeId(null);
+      setSettingsOpen(false);
+      setAddRepoOpen(false);
+      setSearchOpen(false);
+    }
+  }, [user, loadMetadata]);
 
   useEffect(() => {
-    loadGraph();
-  }, [loadGraph]);
+    if (user) {
+      loadGraph();
+    }
+  }, [user, loadGraph]);
 
   // Poll automatically while any repository is pending or indexing
   useEffect(() => {
+    if (!user) return;
     const hasActiveJobs = repos.some((r) => r.status === 'pending' || r.status === 'indexing');
     if (!hasActiveJobs) return;
     const timer = window.setInterval(async () => {
@@ -109,10 +133,11 @@ export function App() {
       }
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [repos, loadMetadata, loadGraph]);
+  }, [user, repos, loadMetadata, loadGraph]);
 
   // Global Cmd/Ctrl + K shortcut
   useEffect(() => {
+    if (!user) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -121,7 +146,22 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [user]);
+
+  if (authLoading) {
+    return (
+      <div className="h-screen w-screen bg-canvas text-ink-primary flex items-center justify-center">
+        <div className="flex items-center gap-2.5 text-xs text-ink-muted">
+          <RiLoader4Line className="w-4 h-4 animate-spin text-signal-400" />
+          <span>Restoring session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthPage />;
+  }
 
   const handleFocusNode = (nodeId: string) => {
     setFocusedNodeId(nodeId);
@@ -158,6 +198,7 @@ export function App() {
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-canvas text-ink-primary">
       <TopNavBar
+        user={user}
         repos={repos}
         selectedRepoFilter={selectedRepoFilter}
         onSelectRepoFilter={(rid) => {
@@ -166,6 +207,8 @@ export function App() {
         }}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenAddRepo={() => setAddRepoOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onLogout={logout}
       />
 
       {bannerError && (
@@ -179,6 +222,7 @@ export function App() {
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar
+          isAdmin={isAdmin}
           repos={repos}
           bridges={bridges}
           orphanedEndpoints={orphanedEndpoints}
@@ -229,13 +273,21 @@ export function App() {
         onSelectSymbol={handleSelectSymbol}
       />
 
-      <AddRepoModal
-        open={addRepoOpen}
-        onClose={() => setAddRepoOpen(false)}
-        onRepoAdded={() => {
-          loadMetadata();
-          loadGraph();
-        }}
+      {isAdmin && (
+        <AddRepoModal
+          open={addRepoOpen}
+          onClose={() => setAddRepoOpen(false)}
+          onRepoAdded={() => {
+            loadMetadata();
+            loadGraph();
+          }}
+        />
+      )}
+
+      <SettingsModal
+        open={settingsOpen}
+        user={user}
+        onClose={() => setSettingsOpen(false)}
       />
     </div>
   );

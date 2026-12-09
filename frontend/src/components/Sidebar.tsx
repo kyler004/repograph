@@ -12,6 +12,7 @@ import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { StatusDot, type StatusDotState } from './ui';
 
 interface SidebarProps {
+  isAdmin: boolean;
   repos: RepoItem[];
   bridges: BridgeItem[];
   orphanedEndpoints: OrphanEndpointItem[];
@@ -30,6 +31,7 @@ function mapRepoStatusToDot(status: RepoStatus): StatusDotState {
 }
 
 export function Sidebar({
+  isAdmin,
   repos,
   bridges,
   orphanedEndpoints,
@@ -57,7 +59,9 @@ export function Sidebar({
         <div className="space-y-1 max-h-56 overflow-y-auto">
           {repos.length === 0 && (
             <div className="px-2 py-4 text-center text-xs text-ink-muted">
-              No repositories registered. Click &ldquo;Add Repository&rdquo; to begin.
+              {isAdmin
+                ? 'No repositories registered. Click “Add Repository” to begin.'
+                : 'No repositories registered yet.'}
             </div>
           )}
           {repos.map((repo) => {
@@ -82,24 +86,28 @@ export function Sidebar({
                     <span title={repo.status} className="inline-flex items-center px-0.5">
                       <StatusDot state={dotState} />
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onReindexRepo(repo.id)}
-                      title="Re-index repository"
-                      aria-label={`Re-index ${repo.name}`}
-                      className="p-1 rounded-[4px] hover:bg-surface text-ink-muted hover:text-ink-primary transition-colors cursor-pointer"
-                    >
-                      <RiRefreshLine className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteRepo(repo.id)}
-                      title="Remove repository"
-                      aria-label={`Remove ${repo.name}`}
-                      className="p-1 rounded-[4px] hover:bg-crimson-500/15 text-ink-muted hover:text-crimson-300 transition-colors cursor-pointer"
-                    >
-                      <RiDeleteBinLine className="w-3.5 h-3.5" />
-                    </button>
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => onReindexRepo(repo.id)}
+                          title="Re-index repository"
+                          aria-label={`Re-index ${repo.name}`}
+                          className="p-1 rounded-[4px] hover:bg-surface text-ink-muted hover:text-ink-primary transition-colors cursor-pointer"
+                        >
+                          <RiRefreshLine className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteRepo(repo.id)}
+                          title="Remove repository"
+                          aria-label={`Remove ${repo.name}`}
+                          className="p-1 rounded-[4px] hover:bg-crimson-500/15 text-ink-muted hover:text-crimson-300 transition-colors cursor-pointer"
+                        >
+                          <RiDeleteBinLine className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 

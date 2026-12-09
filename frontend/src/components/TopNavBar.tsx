@@ -1,28 +1,37 @@
 import {
   RiAddLine,
   RiGitRepositoryCommitsFill,
+  RiLogoutBoxRLine,
   RiSearchLine,
+  RiUser3Line,
 } from '@remixicon/react';
-import type { RepoItem } from '../types/api';
+import type { AuthUser, RepoItem } from '../types/api';
 import { getRepoColor } from '../utils/graphTheme';
-import { Button, Kbd } from './ui';
+import { Badge, Button, Kbd } from './ui';
 
 interface TopNavBarProps {
+  user: AuthUser;
   repos: RepoItem[];
   selectedRepoFilter: string | null;
   onSelectRepoFilter: (repoId: string | null) => void;
   onOpenSearch: () => void;
   onOpenAddRepo: () => void;
+  onOpenSettings: () => void;
+  onLogout: () => void;
 }
 
 export function TopNavBar({
+  user,
   repos,
   selectedRepoFilter,
   onSelectRepoFilter,
   onOpenSearch,
   onOpenAddRepo,
+  onOpenSettings,
+  onLogout,
 }: TopNavBarProps) {
   const orderedNames = repos.map((r) => r.name);
+  const isAdmin = user.role === 'admin';
 
   return (
     <header className="h-13 shrink-0 border-b border-border-hairline bg-shell px-4 flex items-center justify-between gap-4">
@@ -47,7 +56,7 @@ export function TopNavBar({
           id="global-symbol-search-trigger"
           type="button"
           onClick={onOpenSearch}
-          className="flex items-center justify-between gap-3 w-64 md:w-72 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle hover:border-border-strong text-left transition-colors cursor-pointer"
+          className="flex items-center justify-between gap-3 w-56 md:w-68 px-2.5 py-1.5 rounded-[var(--radius-sm)] bg-canvas border border-border-subtle hover:border-border-strong text-left transition-colors cursor-pointer"
         >
           <span className="flex items-center gap-2 text-xs text-ink-muted truncate">
             <RiSearchLine className="w-3.5 h-3.5 text-ink-muted shrink-0" />
@@ -93,16 +102,46 @@ export function TopNavBar({
         </div>
       </div>
 
-      <Button
-        id="add-repository-button"
-        size="sm"
-        variant="primary"
-        leadingIcon={<RiAddLine className="w-3.5 h-3.5" />}
-        onClick={onOpenAddRepo}
-        className="shrink-0"
-      >
-        Add Repository
-      </Button>
+      <div className="flex items-center gap-2 shrink-0">
+        {isAdmin && (
+          <Button
+            id="add-repository-button"
+            size="sm"
+            variant="primary"
+            leadingIcon={<RiAddLine className="w-3.5 h-3.5" />}
+            onClick={onOpenAddRepo}
+          >
+            Add Repository
+          </Button>
+        )}
+
+        <button
+          id="account-settings-button"
+          type="button"
+          onClick={onOpenSettings}
+          title="Account, API Keys & Access"
+          className="h-8 px-2.5 rounded-[var(--radius-sm)] bg-surface-subtle hover:bg-surface border border-border-subtle hover:border-border-strong flex items-center gap-2 transition-colors cursor-pointer"
+        >
+          <RiUser3Line className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+          <span className="text-xs font-medium text-ink-primary max-w-28 truncate hidden sm:inline">
+            {user.display_name}
+          </span>
+          <Badge variant={isAdmin ? 'cobalt' : 'navy'} mono>
+            {user.role}
+          </Badge>
+        </button>
+
+        <Button
+          id="logout-button"
+          size="icon"
+          variant="ghost"
+          aria-label="Sign out"
+          title="Sign out"
+          onClick={onLogout}
+        >
+          <RiLogoutBoxRLine className="w-4 h-4" />
+        </Button>
+      </div>
     </header>
   );
 }
