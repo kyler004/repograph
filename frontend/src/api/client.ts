@@ -1,4 +1,10 @@
 import type {
+  ApiKeyCreatedResponse,
+  ApiKeyCreatePayload,
+  ApiKeyItem,
+  AuthStatusResponse,
+  AuthTokenResponse,
+  AuthUser,
   BlastDirection,
   BridgesResponse,
   CyclesResponse,
@@ -9,30 +15,107 @@ import type {
   RepoItem,
   SymbolSearchItem,
   SymbolSourceResponse,
+  UserCreatePayload,
+  UserUpdatePayload,
 } from '../types/api';
 
 const BASE = '/api/v1';
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+let accessToken: string | null = null;
+let refreshInFlight: Promise<AuthTokenResponse | null> | null = null;
+let onAuthFailure: (() => void) | null = null;
+
+const SKIP_REFRESH_PATHS = new Set([
+  '/auth/login',
+  '/auth/setup',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/logout',
+]);
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export function setOnAuthFailure(handler: (() => void) | null): void {
+  onAuthFailure = handler;
+}
+
+async function parseErrorDetail(resp: Response): Promise<string> {
+  let detail = `Request failed (${resp.status})`;
+  try {
+    const errBody = await resp.json();
+    if (errBody?.detail) {
+      detail = typeof errBody.detail === 'string' ? errBody.detail : JSON.stringify(errBody.detail);
+    }
+  } catch {
+    // keep default detail
+  }
+  return detail;
+}
+
+export async function refreshAccessToken(): Promise<AuthTokenResponse | null> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  refreshInFlight = (async () => {
+    try {
+      const resp = await fetch(`${BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!resp.ok) {
+        accessToken = null;
+        return null;
+      }
+      const data = (await resp.json()) as AuthTokenResponse;
+      accessToken = data.access_token;
+      return data;
+    } catch {
+      accessToken = null;
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+async function request<T>(path: string, init?: RequestInit, allowRetry = true): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((init?.headers as Record<string, string>) ?? {}),
+  };
+
+  if (accessToken && !headers['Authorization']) {
+    headers['Authorization'] = `Bearer ${accessToken}`;
+  }
+
   const resp = await fetch(`${BASE}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
     ...init,
+    credentials: 'include',
+    headers,
   });
 
-  if (!resp.ok) {
-    let detail = `Request failed (${resp.status})`;
-    try {
-      const errBody = await resp.json();
-      if (errBody?.detail) {
-        detail = typeof errBody.detail === 'string' ? errBody.detail : JSON.stringify(errBody.detail);
-      }
-    } catch {
-      // keep default detail
+  if (resp.status === 401 && allowRetry && !SKIP_REFRESH_PATHS.has(path)) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      return request<T>(path, init, false);
     }
-    throw new Error(detail);
+    if (onAuthFailure) {
+      onAuthFailure();
+    }
+  }
+
+  if (!resp.ok) {
+    throw new Error(await parseErrorDetail(resp));
   }
 
   if (resp.status === 204) {
@@ -43,6 +126,85 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const apiClient = {
+  // Auth
+  getAuthStatus: () => request<AuthStatusResponse>('/auth/status'),
+
+  setupAdmin: async (payload: { email: string; display_name: string; password: string }) => {
+    const data = await request<AuthTokenResponse>('/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    accessToken = data.access_token;
+    return data;
+  },
+
+  login: async (payload: { email: string; password: string }) => {
+    const data = await request<AuthTokenResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    accessToken = data.access_token;
+    return data;
+  },
+
+  register: async (payload: { email: string; display_name: string; password: string }) => {
+    const data = await request<AuthTokenResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    accessToken = data.access_token;
+    return data;
+  },
+
+  refresh: refreshAccessToken,
+
+  logout: async () => {
+    try {
+      await request<void>('/auth/logout', { method: 'POST' }, false);
+    } finally {
+      accessToken = null;
+    }
+  },
+
+  getMe: () => request<AuthUser>('/auth/me'),
+
+  changePassword: (payload: { current_password: string; new_password: string }) =>
+    request<void>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // API Keys
+  listApiKeys: () => request<ApiKeyItem[]>('/api-keys'),
+
+  createApiKey: (payload: ApiKeyCreatePayload) =>
+    request<ApiKeyCreatedResponse>('/api-keys', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  revokeApiKey: (keyId: string) =>
+    request<void>(`/api-keys/${keyId}`, { method: 'DELETE' }),
+
+  // Users (Admin)
+  listUsers: () => request<AuthUser[]>('/users'),
+
+  createUser: (payload: UserCreatePayload) =>
+    request<AuthUser>('/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateUser: (userId: string, payload: UserUpdatePayload) =>
+    request<AuthUser>(`/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteUser: (userId: string) =>
+    request<void>(`/users/${userId}`, { method: 'DELETE' }),
+
+  // Repositories
   listRepos: () => request<RepoItem[]>('/repos'),
 
   registerRepo: (payload: RepoCreatePayload) =>
@@ -62,6 +224,7 @@ export const apiClient = {
       method: 'DELETE',
     }),
 
+  // Symbols & Graph
   searchSymbols: (params: { q: string; repoId?: string | null; type?: string | null }) => {
     const qs = new URLSearchParams();
     qs.set('q', params.q);
@@ -94,6 +257,7 @@ export const apiClient = {
     return request<GraphSubgraphResponse>(`/graph/blast-radius?${qs.toString()}`);
   },
 
+  // Diagnostics & AI
   getOrphans: (repoId?: string | null) => {
     const qs = new URLSearchParams();
     if (repoId) qs.set('repo_id', repoId);
