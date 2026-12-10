@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { RiCloseLine } from '@remixicon/react';
 import { apiClient } from '../api/client';
 import type { RepoItem } from '../types/api';
-import { AlertBanner, Button, FieldLabel, Input } from './ui';
+import { AlertBanner, Button, FieldLabel, FieldMessage, Input } from './ui';
 
 interface AddRepoModalProps {
   open: boolean;
@@ -91,7 +91,7 @@ export function AddRepoModal({ open, onClose, onRepoAdded }: AddRepoModalProps) 
               mono
               value={gitUrl}
               onChange={(e) => setGitUrl(e.target.value)}
-              placeholder="https://github.com/org/repo.git or file:///..."
+              placeholder="https://github.com/org/repo.git"
             />
           </div>
 
@@ -133,6 +133,9 @@ export function AddRepoModal({ open, onClose, onRepoAdded }: AddRepoModalProps) 
               onChange={(e) => setWebhookSecret(e.target.value)}
               placeholder="HMAC secret for GitHub/GitLab sync"
             />
+            <FieldMessage>
+              Required to accept incoming GitHub or GitLab webhook deliveries.
+            </FieldMessage>
           </div>
 
           <div className="pt-2 flex items-center justify-end gap-2">

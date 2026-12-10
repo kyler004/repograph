@@ -55,15 +55,18 @@ RepoGraph enforces authentication across all workspace and graph endpoints using
   - `admin`: Register/reindex/delete repositories, manage users (`/api/v1/users`), and mint `admin`-scoped API keys.
   - `viewer`: Read repositories, search symbols, inspect source snippets, explore blast-radius subgraphs, run diagnostics, and generate AI impact briefs.
 - **Personal API Keys (`rg_...`):** Manage keys under **Account → API Keys** (`/api/v1/api-keys`). Authenticate CI/automation requests with `X-API-Key: rg_...` or `Authorization: Bearer rg_...`.
-- **At-Rest Secret Encryption:** Repository `auth_token` and `webhook_secret` values are Fernet-encrypted (`enc:v1:...`) in PostgreSQL.
+- **At-Rest Secret Encryption & Git Security:** Repository `auth_token` and `webhook_secret` values are Fernet-encrypted (`enc:v1:...`) in PostgreSQL. Private Git credentials are passed only via origin-scoped ephemeral `http.<origin>/.extraHeader` environment variables with automatic error/log redaction, repository URLs undergo SSRF and canonical uniqueness checks, and incoming webhooks are rejected (`403`) unless a `webhook_secret` is configured on the repository.
 
 ### Key Security Environment Variables
 
 | Variable | Default (Dev) | Notes |
 | :--- | :--- | :--- |
-| `APP_ENV` | `development` | Set to `production` to enforce non-default secrets |
+| `APP_ENV` | `development` | Set to `production` to enforce non-default secrets and disable `file://` URLs |
 | `JWT_SECRET_KEY` | dev fallback | Required `>= 32` chars in production (must match on `api` & `worker`) |
-| `SECRET_ENCRYPTION_KEY` | derived in dev | Fernet key for `auth_token` / `webhook_secret` (must match on `api` & `worker`) |
+| `SECRET_ENCRYPTION_KEY` | derived in dev | Valid 32-byte urlsafe base64 Fernet key required in production (`api` & `worker`) |
+| `ALLOW_LOCAL_GIT_URLS` | `false` (`true` in compose) | Allow `file://` repository URLs in dev/test; forbidden in production |
+| `ALLOW_PRIVATE_GIT_HOSTS` | `false` | Allow `http://` and private/loopback hosts (metadata `169.254.0.0/16` always blocked) |
+| `WEBHOOK_MAX_PAYLOAD_BYTES` | `5242880` | Maximum allowed GitHub/GitLab webhook payload size in bytes (5 MB) |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Explicit allowed origins for credentialed requests |
 | `COOKIE_SECURE` | `false` | Set `true` behind HTTPS in production |
 | `ALLOW_SELF_REGISTRATION` | `false` | Set `true` to allow public `viewer` signup |
