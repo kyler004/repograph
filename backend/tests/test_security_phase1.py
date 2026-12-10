@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
+import json
 import logging
 import socket
 import subprocess
@@ -12,9 +15,11 @@ import pytest
 from cryptography.fernet import Fernet
 from git import GitCommandError, Repo
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import repos as repos_api
+from app.api.v1 import webhooks as webhooks_api
 from app.core.celery_app import _validate_worker_secrets
 from app.core.config import get_settings
 from app.core.crypto import (
@@ -382,4 +387,157 @@ def test_indexer_blocks_committed_file_and_dir_symlinks(
         assert "hidden_dir_fn" not in names
         assert "leak.py" not in paths
         assert all(not p.startswith("ext_dir") for p in paths)
+
+
+@pytest.mark.asyncio
+async def test_webhooks_require_secret_canonical_match_hmac_and_size_limit(
+    admin_client: AsyncClient,
+    anon_client: AsyncClient,
+    async_session: AsyncSession,
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(webhooks_api.index_repository_task, "delay", MagicMock())
+
+    # 1. Register repo WITHOUT webhook_secret
+    no_sec_resp = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "web-portal",
+            "git_url": fixture_git_repos["web_portal"].as_uri(),
+            "default_branch": "main",
+        },
+    )
+    assert no_sec_resp.status_code == 201
+    no_sec_id = no_sec_resp.json()["id"]
+
+    # Register repo WITH webhook_secret
+    sec_resp = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "billing-api",
+            "git_url": fixture_git_repos["billing_api"].as_uri(),
+            "default_branch": "main",
+            "webhook_secret": "whsec_phase1_secret",
+        },
+    )
+    assert sec_resp.status_code == 201
+    sec_id = sec_resp.json()["id"]
+
+    # Helper to sign GitHub payloads
+    def _gh_sig(body: bytes, secret: str) -> str:
+        return "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+    # Repo without webhook_secret rejects GitHub & GitLab webhooks with 403
+    no_sec_gh_body = json.dumps(
+        {"repository": {"name": "web-portal", "clone_url": fixture_git_repos["web_portal"].as_uri()}}
+    ).encode("utf-8")
+    r_no_sec_gh = await anon_client.post(
+        "/api/v1/webhooks/github",
+        content=no_sec_gh_body,
+        headers={
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": _gh_sig(no_sec_gh_body, "anything"),
+        },
+    )
+    assert r_no_sec_gh.status_code == 403
+
+    no_sec_gl_body = json.dumps(
+        {"project": {"name": "web-portal", "git_http_url": fixture_git_repos["web_portal"].as_uri()}}
+    ).encode("utf-8")
+    r_no_sec_gl = await anon_client.post(
+        "/api/v1/webhooks/gitlab",
+        content=no_sec_gl_body,
+        headers={
+            "X-Gitlab-Event": "Push Hook",
+            "X-Gitlab-Token": "anything",
+        },
+    )
+    assert r_no_sec_gl.status_code == 403
+
+    runs_for_no_sec = await async_session.scalar(
+        select(func.count(IndexRun.id)).where(
+            IndexRun.repo_id == no_sec_id,
+            IndexRun.trigger == "webhook",
+        )
+    )
+    assert int(runs_for_no_sec or 0) == 0
+
+    # Missing X-GitHub-Event -> 400; missing X-Hub-Signature-256 -> 401
+    sec_gh_body = json.dumps(
+        {
+            "repository": {
+                "name": "billing-api",
+                "clone_url": fixture_git_repos["billing_api"].as_uri(),
+            }
+        }
+    ).encode("utf-8")
+    assert (
+        await anon_client.post(
+            "/api/v1/webhooks/github",
+            content=sec_gh_body,
+            headers={"X-Hub-Signature-256": _gh_sig(sec_gh_body, "whsec_phase1_secret")},
+        )
+    ).status_code == 400
+    assert (
+        await anon_client.post(
+            "/api/v1/webhooks/github",
+            content=sec_gh_body,
+            headers={"X-GitHub-Event": "push"},
+        )
+    ).status_code == 401
+
+    # ping event requires valid HMAC signature
+    bad_ping = await anon_client.post(
+        "/api/v1/webhooks/github",
+        content=sec_gh_body,
+        headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": "sha256=deadbeef"},
+    )
+    assert bad_ping.status_code == 401
+
+    good_ping = await anon_client.post(
+        "/api/v1/webhooks/github",
+        content=sec_gh_body,
+        headers={
+            "X-GitHub-Event": "ping",
+            "X-Hub-Signature-256": _gh_sig(sec_gh_body, "whsec_phase1_secret"),
+        },
+    )
+    assert good_ping.status_code == 202
+    assert good_ping.json() == {"status": "pong", "repo_id": sec_id}
+
+    # Cross-org short-name collision must NOT match billing-api
+    spoof_body = json.dumps(
+        {
+            "repository": {
+                "name": "billing-api",
+                "clone_url": "https://github.com/attacker/billing-api.git",
+            }
+        }
+    ).encode("utf-8")
+    spoof_resp = await anon_client.post(
+        "/api/v1/webhooks/github",
+        content=spoof_body,
+        headers={
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": _gh_sig(spoof_body, "whsec_phase1_secret"),
+        },
+    )
+    assert spoof_resp.status_code == 202
+    assert spoof_resp.json() == {"status": "ignored", "reason": "repository_not_registered"}
+
+    # Oversized payload rejected with 413
+    monkeypatch.setenv("WEBHOOK_MAX_PAYLOAD_BYTES", "512")
+    get_settings.cache_clear()
+    huge_body = json.dumps({"pad": "x" * 1024}).encode("utf-8")
+    huge_resp = await anon_client.post(
+        "/api/v1/webhooks/github",
+        content=huge_body,
+        headers={
+            "X-GitHub-Event": "push",
+            "X-Hub-Signature-256": _gh_sig(huge_body, "whsec_phase1_secret"),
+        },
+    )
+    assert huge_resp.status_code == 413
+
 
