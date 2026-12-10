@@ -1,10 +1,11 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.core.database import Base
+from app.core.git_url import canonicalize_git_url
 
 
 class Repository(Base):
@@ -15,6 +16,7 @@ class Repository(Base):
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     git_url: Mapped[str] = mapped_column(Text, nullable=False)
+    canonical_git_url: Mapped[str] = mapped_column(String(512), nullable=False)
     default_branch: Mapped[str] = mapped_column(String(100), nullable=False, default="main")
     auth_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     webhook_secret: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -34,6 +36,22 @@ class Repository(Base):
     nodes: Mapped[list["GraphNode"]] = relationship(  # type: ignore[name-defined]
         back_populates="repository", cascade="all, delete-orphan"
     )
+
+    __table_args__ = (
+        UniqueConstraint("canonical_git_url", name="uq_repositories_canonical_git_url"),
+    )
+
+    @validates("git_url")
+    def _sync_canonical_git_url(self, _key: str, value: str) -> str:
+        cleaned = value.strip()
+        self.canonical_git_url = canonicalize_git_url(cleaned)
+        return cleaned
+
+    @validates("canonical_git_url")
+    def _enforce_canonical_git_url(self, _key: str, value: str) -> str:
+        if getattr(self, "git_url", None):
+            return canonicalize_git_url(self.git_url)
+        return value
 
 
 class IndexRun(Base):
