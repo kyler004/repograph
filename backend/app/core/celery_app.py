@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.signals import worker_init
 
 from app.core.config import get_settings
 
@@ -22,3 +23,8 @@ celery_app.conf.update(
     task_eager_propagates=True,
     worker_prefetch_multiplier=1,
 )
+
+
+@worker_init.connect
+def _validate_worker_secrets(**_kwargs) -> None:
+    get_settings().validate_production_secrets()

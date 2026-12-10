@@ -1,8 +1,10 @@
+import binascii
 import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 
+from cryptography.fernet import Fernet
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -27,6 +29,10 @@ class Settings(BaseSettings):
 
     REPO_STORAGE_DIR: str = "/var/data/repograph/repos"
     ANTIGRAVITY_DIR: str = ""
+
+    ALLOW_LOCAL_GIT_URLS: bool = False
+    ALLOW_PRIVATE_GIT_HOSTS: bool = False
+    WEBHOOK_MAX_PAYLOAD_BYTES: int = 5_242_880
 
     CELERY_TASK_ALWAYS_EAGER: bool = False
     GEMINI_API_KEY: str | None = None
@@ -65,9 +71,21 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     "APP_ENV=production requires JWT_SECRET_KEY to be set (>= 32 characters)."
                 )
-            if not self.SECRET_ENCRYPTION_KEY:
+            enc_key = self.SECRET_ENCRYPTION_KEY.strip()
+            if not enc_key:
                 raise RuntimeError(
                     "APP_ENV=production requires SECRET_ENCRYPTION_KEY to be set."
+                )
+            try:
+                Fernet(enc_key.encode("utf-8"))
+            except (ValueError, binascii.Error) as exc:
+                raise RuntimeError(
+                    "APP_ENV=production requires SECRET_ENCRYPTION_KEY to be a valid "
+                    "32-byte urlsafe base64 Fernet key."
+                ) from exc
+            if self.ALLOW_LOCAL_GIT_URLS:
+                raise RuntimeError(
+                    "APP_ENV=production forbids ALLOW_LOCAL_GIT_URLS=true."
                 )
 
     def resolve_antigravity_dir(self) -> Path:
