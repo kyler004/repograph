@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import base64
+import logging
 import socket
+import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.parse import quote
 
 import pytest
 from cryptography.fernet import Fernet
+from git import GitCommandError, Repo
 from httpx import AsyncClient
+from sqlalchemy import select
 
 from app.api.v1 import repos as repos_api
 from app.core.celery_app import _validate_worker_secrets
@@ -18,11 +23,16 @@ from app.core.crypto import (
     encrypt_secret,
     redact_secret_text,
 )
+from app.core.database import SyncSessionLocal
 from app.core.git_url import (
     canonicalize_git_url,
     validate_git_url_network,
     validate_git_url_syntax,
 )
+from app.indexer import git_sync
+from app.indexer.pipeline import index_repository
+from app.models.graph import GraphNode
+from app.models.repository import IndexRun, Repository
 
 
 def test_encrypt_secret_does_not_bypass_enc_prefix(clean_db) -> None:
@@ -208,3 +218,168 @@ async def test_register_repo_rejects_ssrf_and_duplicate_canonical_url(
         },
     )
     assert dup.status_code == 409, dup.text
+
+
+def test_build_git_env_origin_scoped_headers() -> None:
+    gh_env = git_sync._build_git_env("https://github.com/org/repo.git", "ghp_tok123")
+    assert gh_env["GIT_TERMINAL_PROMPT"] == "0"
+    assert gh_env["GIT_CONFIG_COUNT"] == "1"
+    assert gh_env["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    expected_gh = base64.b64encode(b"x-access-token:ghp_tok123").decode("ascii")
+    assert gh_env["GIT_CONFIG_VALUE_0"] == f"Authorization: Basic {expected_gh}"
+
+    gl_env = git_sync._build_git_env("https://gitlab.example.com/org/repo.git", "glpat_abc")
+    expected_gl = base64.b64encode(b"oauth2:glpat_abc").decode("ascii")
+    assert gl_env["GIT_CONFIG_KEY_0"] == "http.https://gitlab.example.com/.extraHeader"
+    assert gl_env["GIT_CONFIG_VALUE_0"] == f"Authorization: Basic {expected_gl}"
+
+    custom_env = git_sync._build_git_env("https://git.corp.example/org/repo.git", "svc:pw99")
+    expected_custom = base64.b64encode(b"svc:pw99").decode("ascii")
+    assert custom_env["GIT_CONFIG_VALUE_0"] == f"Authorization: Basic {expected_custom}"
+
+    file_env = git_sync._build_git_env("file:///tmp/local_repo", "ghp_tok123")
+    assert file_env == {"GIT_TERMINAL_PROMPT": "0"}
+
+
+def test_failed_clone_redacts_auth_token_and_leaves_clean_git_config(
+    clean_db: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    real_clone_from = Repo.clone_from
+    secret_tok = "ghp_ultra_secret_999"
+    b64_hdr = base64.b64encode(f"x-access-token:{secret_tok}".encode("utf-8")).decode("ascii")
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda _h, _p, type=None: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("140.82.121.4", 443))],
+    )
+
+    def _failing_clone(*_args, **_kwargs):
+        raise GitCommandError(
+            ["git", "clone", f"https://x-access-token:{secret_tok}@github.com/org/private.git"],
+            128,
+            stderr=f"fatal: Authentication failed Authorization: Basic {b64_hdr}".encode("utf-8"),
+        )
+
+    monkeypatch.setattr(git_sync.Repo, "clone_from", _failing_clone)
+
+    with SyncSessionLocal() as sync_sess:
+        repo = Repository(
+            name="private-fail-repo",
+            git_url="https://github.com/org/private.git",
+            default_branch="main",
+            auth_token=encrypt_secret(secret_tok),
+        )
+        sync_sess.add(repo)
+        sync_sess.commit()
+        repo_id = repo.id
+
+        with caplog.at_level(logging.ERROR):
+            with pytest.raises(RuntimeError) as exc_info:
+                index_repository(sync_sess, repo_id)
+
+        assert secret_tok not in str(exc_info.value)
+        assert b64_hdr not in str(exc_info.value)
+
+        sync_sess.expire_all()
+        repo_row = sync_sess.get(Repository, repo_id)
+        assert repo_row is not None
+        assert repo_row.status == "failed"
+        assert repo_row.last_error is not None
+        assert secret_tok not in repo_row.last_error
+        assert b64_hdr not in repo_row.last_error
+
+        run_row = sync_sess.scalar(select(IndexRun).where(IndexRun.repo_id == repo_id))
+        assert run_row is not None
+        assert run_row.status == "failed"
+        assert run_row.error_message is not None
+        assert secret_tok not in run_row.error_message
+        assert b64_hdr not in run_row.error_message
+
+    assert secret_tok not in caplog.text
+    assert b64_hdr not in caplog.text
+
+    # Also verify a successful clone writes zero token/extraHeader entries to .git/config
+    src_repo = tmp_path / "clean_remote"
+    src_repo.mkdir()
+    subprocess.run(["git", "-C", str(src_repo), "init", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(src_repo), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(src_repo), "config", "user.email", "t@example.com"], check=True)
+    (src_repo / "app.py").write_text("def hello():\n    return 'ok'\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(src_repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(src_repo), "commit", "-m", "init"], check=True, capture_output=True)
+
+    monkeypatch.setattr(
+        git_sync.Repo,
+        "clone_from",
+        lambda _url, to_path, **kw: real_clone_from(src_repo.as_uri(), to_path, **kw),
+    )
+    with SyncSessionLocal() as sync_sess:
+        ok_repo = Repository(
+            name="clean-config-repo",
+            git_url="https://github.com/org/clean-config.git",
+            default_branch="main",
+            auth_token=encrypt_secret(secret_tok),
+        )
+        sync_sess.add(ok_repo)
+        sync_sess.commit()
+        repo_path, _sha = git_sync.sync_repository(
+            repo_id=ok_repo.id,
+            git_url=ok_repo.git_url,
+            default_branch=ok_repo.default_branch,
+            auth_token=secret_tok,
+            storage_dir=str(clean_db),
+        )
+    git_cfg = (repo_path / ".git" / "config").read_text(encoding="utf-8")
+    assert secret_tok not in git_cfg
+    assert b64_hdr not in git_cfg
+    assert "extraHeader" not in git_cfg
+
+
+def test_indexer_blocks_committed_file_and_dir_symlinks(
+    clean_db: Path,
+    tmp_path: Path,
+) -> None:
+    outside_dir = tmp_path / "outside_secrets"
+    outside_dir.mkdir()
+    outside_py = outside_dir / "secret.py"
+    outside_py.write_text("def secret_external_fn():\n    return 42\n", encoding="utf-8")
+    (outside_dir / "hidden.py").write_text("def hidden_dir_fn():\n    return 99\n", encoding="utf-8")
+
+    sym_repo = tmp_path / "symlink_repo"
+    sym_repo.mkdir()
+    subprocess.run(["git", "-C", str(sym_repo), "init", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(sym_repo), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(sym_repo), "config", "user.email", "t@example.com"], check=True)
+    (sym_repo / "ok.py").write_text("def legit_fn():\n    return 1\n", encoding="utf-8")
+    (sym_repo / "leak.py").symlink_to(outside_py)
+    (sym_repo / "ext_dir").symlink_to(outside_dir, target_is_directory=True)
+    subprocess.run(["git", "-C", str(sym_repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(sym_repo), "commit", "-m", "symlinks"], check=True, capture_output=True)
+
+    with SyncSessionLocal() as sync_sess:
+        repo = Repository(
+            name="symlink-repo",
+            git_url=sym_repo.as_uri(),
+            default_branch="main",
+        )
+        sync_sess.add(repo)
+        sync_sess.commit()
+        run = index_repository(sync_sess, repo.id)
+        assert run.status == "succeeded"
+        assert run.files_scanned == 1
+
+        nodes = list(
+            sync_sess.scalars(select(GraphNode).where(GraphNode.repo_id == repo.id)).all()
+        )
+        names = {n.name for n in nodes}
+        paths = {n.file_path for n in nodes}
+        assert "legit_fn" in names
+        assert "secret_external_fn" not in names
+        assert "hidden_dir_fn" not in names
+        assert "leak.py" not in paths
+        assert all(not p.startswith("ext_dir") for p in paths)
+
