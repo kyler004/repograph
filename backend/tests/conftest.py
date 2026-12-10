@@ -66,6 +66,7 @@ def clean_db(ensure_schema: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     storage_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("REPO_STORAGE_DIR", str(storage_dir))
     monkeypatch.setenv("CELERY_TASK_ALWAYS_EAGER", "true")
+    monkeypatch.setenv("ALLOW_LOCAL_GIT_URLS", "true")
     get_settings.cache_clear()
     celery_app.conf.task_always_eager = True
 

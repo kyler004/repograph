@@ -28,10 +28,15 @@ async def test_blast_radius_6_hops_under_50ms_on_25k_nodes_100k_edges(
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO repositories (id, name, git_url, default_branch, status)
-                VALUES (%s, %s, %s, 'main', 'ready')
+                INSERT INTO repositories (id, name, git_url, canonical_git_url, default_branch, status)
+                VALUES (%s, %s, %s, %s, 'main', 'ready')
                 """,
-                (repo_id, f"perf-bench-{repo_id.hex[:8]}", "https://example.com/perf.git"),
+                (
+                    repo_id,
+                    f"perf-bench-{repo_id.hex[:8]}",
+                    "https://example.com/perf.git",
+                    "example.com/perf",
+                ),
             )
 
             with cur.copy(

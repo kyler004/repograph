@@ -5,13 +5,14 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.core.database import get_async_session
 from app.core.deps import AuthPrincipal, require_admin, require_user
+from app.core.git_url import canonicalize_git_url, validate_git_url_network
 from app.indexer.tasks import index_repository_task
 from app.models.graph import GraphEdge, GraphNode
 from app.models.repository import IndexRun, Repository
@@ -67,18 +68,41 @@ async def register_repository(
     _principal: AuthPrincipal = Depends(require_admin),
     session: AsyncSession = Depends(get_async_session),
 ) -> RepoOut:
+    try:
+        validate_git_url_network(payload.git_url)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    repo_name = payload.name.strip()
+    canonical_url = canonicalize_git_url(payload.git_url)
     existing = await session.scalar(
-        select(Repository).where(Repository.name == payload.name.strip())
+        select(Repository).where(
+            or_(
+                Repository.name == repo_name,
+                Repository.canonical_git_url == canonical_url,
+            )
+        )
     )
     if existing is not None:
+        if existing.name == repo_name:
+            detail = f"Repository '{repo_name}' is already registered."
+        else:
+            detail = (
+                f"Repository URL '{payload.git_url}' is already registered under "
+                f"'{existing.name}'."
+            )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Repository '{payload.name}' is already registered.",
+            detail=detail,
         )
 
     repo = Repository(
-        name=payload.name.strip(),
+        name=repo_name,
         git_url=payload.git_url.strip(),
+        canonical_git_url=canonical_url,
         default_branch=payload.default_branch.strip(),
         auth_token=encrypt_secret(payload.auth_token),
         webhook_secret=encrypt_secret(payload.webhook_secret),

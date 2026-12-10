@@ -36,6 +36,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       REPO_STORAGE_DIR: /var/data/repograph/repos
       ANTIGRAVITY_DIR: /app/.antigravity
+      ALLOW_LOCAL_GIT_URLS: ${ALLOW_LOCAL_GIT_URLS:-true}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-insecure-jwt-secret-change-me-in-production-32bytes}
@@ -74,6 +75,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       REPO_STORAGE_DIR: /var/data/repograph/repos
       ANTIGRAVITY_DIR: /app/.antigravity
+      ALLOW_LOCAL_GIT_URLS: ${ALLOW_LOCAL_GIT_URLS:-true}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-insecure-jwt-secret-change-me-in-production-32bytes}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
       RUN_MIGRATIONS: "false"

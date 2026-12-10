@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.crypto import decrypt_secret
+from app.core.crypto import decrypt_secret, redact_secret_text
 from app.indexer.contract_linker import stitch_cross_repo_contracts
 from app.indexer.git_sync import discover_files_with_hashes, sync_repository
 from app.indexer.python_parser import parse_python_file
@@ -60,13 +60,16 @@ def index_repository(
     repo.last_error = None
     run.status = "running"
     session.commit()
+    run_id_val = run.id
 
+    decrypted_token: str | None = None
     try:
+        decrypted_token = decrypt_secret(repo.auth_token)
         repo_path, commit_sha = sync_repository(
             repo_id=repo.id,
             git_url=repo.git_url,
             default_branch=repo.default_branch,
-            auth_token=decrypt_secret(repo.auth_token),
+            auth_token=decrypted_token,
             storage_dir=settings.REPO_STORAGE_DIR,
         )
         run.commit_sha = commit_sha
@@ -109,9 +112,13 @@ def index_repository(
         qname_to_node: dict[str, GraphNode] = {}
         pending_refs = []
         nodes_upserted = 0
+        repo_root = repo_path.resolve()
 
         for rel_path in changed_files:
             full_path = repo_path / rel_path
+            if full_path.is_symlink() or not full_path.resolve().is_relative_to(repo_root):
+                logger.warning("Skipping unsafe path outside repository root: %s", rel_path)
+                continue
             try:
                 source_bytes = full_path.read_bytes()
             except OSError as exc:
@@ -206,16 +213,20 @@ def index_repository(
 
     except Exception as exc:
         session.rollback()
-        logger.exception("Indexing failed for repository %s: %s", repo_id, exc)
-        err_text = str(exc)[:2000]
+        raw_err = str(exc)
+        sanitized = redact_secret_text(raw_err, [decrypted_token])
+        err_text = sanitized[:2000]
+        logger.error("Indexing failed for repository %s: %s", repo_id, err_text)
         repo_row = session.get(Repository, repo_id)
         if repo_row is not None:
             repo_row.status = "failed"
             repo_row.last_error = err_text
-        run_row = session.get(IndexRun, run.id)
+        run_row = session.get(IndexRun, run_id_val)
         if run_row is not None:
             run_row.status = "failed"
             run_row.error_message = err_text
             run_row.finished_at = datetime.now(timezone.utc)
         session.commit()
+        if sanitized != raw_err:
+            raise RuntimeError(err_text) from None
         raise

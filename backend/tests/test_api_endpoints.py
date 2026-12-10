@@ -114,7 +114,14 @@ async def test_full_rest_api_workflow(
     assert "Migration Checklist" in brief["migration_checklist_markdown"]
 
     # 8. Webhook signature validation & trigger (unauthenticated client, HMAC-verified)
-    wh_body = json.dumps({"repository": {"name": "billing-api"}}).encode("utf-8")
+    wh_body = json.dumps(
+        {
+            "repository": {
+                "name": "billing-api",
+                "clone_url": fixture_git_repos["billing_api"].as_uri(),
+            }
+        }
+    ).encode("utf-8")
     sig = "sha256=" + hmac.new(b"topsecret", wh_body, hashlib.sha256).hexdigest()
     bad_wh = await anon_client.post(
         "/api/v1/webhooks/github",
