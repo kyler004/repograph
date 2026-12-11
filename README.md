@@ -55,9 +55,9 @@ RepoGraph enforces authentication across all workspace and graph endpoints using
   - `admin`: Register/reindex/delete repositories, manage users (`/api/v1/users`), and mint `admin`-scoped API keys.
   - `viewer`: Read repositories, search symbols, inspect source snippets, explore blast-radius subgraphs, run diagnostics, and generate AI impact briefs.
 - **Personal API Keys (`rg_...`):** Manage keys under **Account → API Keys** (`/api/v1/api-keys`). Authenticate CI/automation requests with `X-API-Key: rg_...` or `Authorization: Bearer rg_...`.
-- **At-Rest Secret Encryption & Git Security:** Repository `auth_token` and `webhook_secret` values are Fernet-encrypted (`enc:v1:...`) in PostgreSQL. Private Git credentials are passed only via origin-scoped ephemeral `http.<origin>/.extraHeader` environment variables with automatic error/log redaction, repository URLs undergo SSRF and canonical uniqueness checks, and incoming webhooks are rejected (`403`) unless a `webhook_secret` is configured on the repository.
+- **At-Rest Secret Encryption & Git Reliability:** Repository `auth_token` and `webhook_secret` values are Fernet-encrypted (`enc:v1:...`) in PostgreSQL. Private Git credentials are passed only via origin-scoped ephemeral `http.<origin>/.extraHeader` environment variables with automatic error/log redaction, repository URLs undergo SSRF and canonical uniqueness checks, incoming webhooks are rejected (`403`) unless a `webhook_secret` is configured on the repository, and concurrent syncs serialize per repository using shallow single-branch clones (`--depth=1`) with scoped `CALLS_API` contract stitching.
 
-### Key Security Environment Variables
+### Key Security & Reliability Environment Variables
 
 | Variable | Default (Dev) | Notes |
 | :--- | :--- | :--- |
@@ -67,6 +67,9 @@ RepoGraph enforces authentication across all workspace and graph endpoints using
 | `ALLOW_LOCAL_GIT_URLS` | `false` (`true` in compose) | Allow `file://` repository URLs in dev/test; forbidden in production |
 | `ALLOW_PRIVATE_GIT_HOSTS` | `false` | Allow `http://` and private/loopback hosts (metadata `169.254.0.0/16` always blocked) |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `5242880` | Maximum allowed GitHub/GitLab webhook payload size in bytes (5 MB) |
+| `GIT_COMMAND_TIMEOUT_SECONDS` | `120` | Subprocess timeout for Git fetch/checkout/ls-files operations |
+| `INDEX_TASK_SOFT_TIME_LIMIT_SECONDS` | `300` | Celery soft time limit for `repograph.index_repository` tasks |
+| `INDEX_TASK_TIME_LIMIT_SECONDS` | `360` | Celery hard time limit for `repograph.index_repository` tasks |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Explicit allowed origins for credentialed requests |
 | `COOKIE_SECURE` | `false` | Set `true` behind HTTPS in production |
 | `ALLOW_SELF_REGISTRATION` | `false` | Set `true` to allow public `viewer` signup |
@@ -120,8 +123,8 @@ RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini
 | `GET` | `/api/v1/graph/overview` | Authenticated | Multi-repo architecture overview subgraph |
 | `GET` | `/api/v1/diagnostics/*` | Authenticated | Orphans, cycles, and cross-repo bridges |
 | `POST` | `/api/v1/ai/impact-brief` | Authenticated | Breaking-change severity & PR migration checklist |
-| `POST` | `/api/v1/webhooks/github` | HMAC-SHA256 | GitHub `push` & `pull_request` incremental sync |
-| `POST` | `/api/v1/webhooks/gitlab` | `X-Gitlab-Token` | GitLab `Push Hook` & `Merge Request Hook` sync |
+| `POST` | `/api/v1/webhooks/github` | HMAC-SHA256 | GitHub `push` (`default_branch`, JSON or form-encoded) & merged `pull_request` incremental sync |
+| `POST` | `/api/v1/webhooks/gitlab` | `X-Gitlab-Token` | GitLab `Push Hook` (`default_branch`) & merged `Merge Request Hook` sync |
 
 ---
 

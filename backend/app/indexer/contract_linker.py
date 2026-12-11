@@ -4,17 +4,40 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.indexer.route_normalizer import routes_match
 from app.models.graph import GraphEdge, GraphNode, UnresolvedReference
 
+_CONTRACT_LINK_LOCK_NS = 102
+_CONTRACT_LINK_LOCK_KEY = 1
 
-def stitch_cross_repo_contracts(session: Session) -> int:
-    """Pass 3: Match all persisted HTTP_CALL references against api_endpoint nodes across repos."""
-    session.execute(delete(GraphEdge).where(GraphEdge.edge_type == "CALLS_API"))
+
+def stitch_cross_repo_contracts(
+    session: Session,
+    repo_id: UUID | None = None,
+) -> int:
+    """Pass 3: Match HTTP_CALL references against api_endpoint nodes, optionally scoped to one repo."""
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(:ns, :key)"),
+        {"ns": _CONTRACT_LINK_LOCK_NS, "key": _CONTRACT_LINK_LOCK_KEY},
+    )
+
+    if repo_id is None:
+        session.execute(delete(GraphEdge).where(GraphEdge.edge_type == "CALLS_API"))
+    else:
+        repo_node_ids = select(GraphNode.id).where(GraphNode.repo_id == repo_id)
+        session.execute(
+            delete(GraphEdge).where(
+                GraphEdge.edge_type == "CALLS_API",
+                or_(
+                    GraphEdge.source_node_id.in_(repo_node_ids),
+                    GraphEdge.target_node_id.in_(repo_node_ids),
+                ),
+            )
+        )
 
     endpoints: list[GraphNode] = list(
         session.scalars(
@@ -65,6 +88,8 @@ def stitch_cross_repo_contracts(session: Session) -> int:
                     matched_targets.append((ep, conf))
 
         for ep, conf in matched_targets:
+            if repo_id is not None and call.repo_id != repo_id and ep.repo_id != repo_id:
+                continue
             if call.source_node_id == ep.id:
                 continue
             is_cross = call.repo_id != ep.repo_id

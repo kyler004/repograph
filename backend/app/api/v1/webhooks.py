@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 from typing import Any
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
@@ -17,6 +18,8 @@ from app.indexer.tasks import index_repository_task
 from app.models.repository import IndexRun, Repository
 
 router = APIRouter()
+
+_ZERO_SHA = "0" * 40
 
 
 async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
@@ -49,6 +52,22 @@ async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
                 detail="Webhook payload exceeds maximum allowed size",
             )
     return bytes(buf)
+
+
+def _parse_webhook_payload(raw_body: bytes, content_type: str | None) -> dict[str, Any]:
+    media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    if media_type == "application/x-www-form-urlencoded":
+        form = parse_qs(raw_body.decode("utf-8"), keep_blank_values=False)
+        payload_values = form.get("payload")
+        if not payload_values:
+            raise ValueError("Missing form payload field")
+        payload = json.loads(payload_values[0])
+    else:
+        payload = json.loads(raw_body.decode("utf-8"))
+
+    if not isinstance(payload, dict):
+        raise ValueError("Payload must be a JSON object")
+    return payload
 
 
 async def _find_matching_repo(
@@ -90,9 +109,7 @@ async def github_webhook(
     raw_body = await _read_bounded_body(request, settings.WEBHOOK_MAX_PAYLOAD_BYTES)
 
     try:
-        payload = json.loads(raw_body.decode("utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("Payload must be a JSON object")
+        payload = _parse_webhook_payload(raw_body, request.headers.get("content-type"))
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -142,15 +159,42 @@ async def github_webhook(
     if event not in ("push", "pull_request"):
         return {"status": "ignored", "event": event}
 
-    if event == "pull_request" and payload.get("action") not in (
-        "opened",
-        "synchronize",
-        "reopened",
-    ):
-        return {"status": "ignored", "action": payload.get("action")}
+    if event == "push":
+        if payload.get("deleted") is True or payload.get("after") == _ZERO_SHA:
+            return {"status": "ignored", "reason": "branch_deleted"}
+        ref = payload.get("ref")
+        if (
+            isinstance(ref, str)
+            and ref.strip()
+            and ref.strip() != f"refs/heads/{repo.default_branch}"
+        ):
+            return {
+                "status": "ignored",
+                "reason": "non_default_branch",
+                "ref": ref.strip(),
+            }
+
+    if event == "pull_request":
+        pr_obj = (
+            payload.get("pull_request")
+            if isinstance(payload.get("pull_request"), dict)
+            else {}
+        )
+        base_obj = pr_obj.get("base") if isinstance(pr_obj.get("base"), dict) else {}
+        base_ref = base_obj.get("ref")
+        if not (
+            payload.get("action") == "closed"
+            and pr_obj.get("merged") is True
+            and base_ref == repo.default_branch
+        ):
+            return {
+                "status": "ignored",
+                "reason": "pull_request_not_merged_to_default_branch",
+            }
 
     run = IndexRun(repo_id=repo.id, trigger="webhook", status="queued")
     session.add(run)
+    repo.status = "indexing"
     await session.commit()
     await session.refresh(run)
 
@@ -180,9 +224,7 @@ async def gitlab_webhook(
     raw_body = await _read_bounded_body(request, settings.WEBHOOK_MAX_PAYLOAD_BYTES)
 
     try:
-        payload = json.loads(raw_body.decode("utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("Payload must be a JSON object")
+        payload = _parse_webhook_payload(raw_body, request.headers.get("content-type"))
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -226,8 +268,38 @@ async def gitlab_webhook(
     if event not in ("Push Hook", "Merge Request Hook"):
         return {"status": "ignored", "event": event}
 
+    if event == "Push Hook":
+        if payload.get("after") == _ZERO_SHA:
+            return {"status": "ignored", "reason": "branch_deleted"}
+        ref = payload.get("ref")
+        if (
+            isinstance(ref, str)
+            and ref.strip()
+            and ref.strip() != f"refs/heads/{repo.default_branch}"
+        ):
+            return {
+                "status": "ignored",
+                "reason": "non_default_branch",
+                "ref": ref.strip(),
+            }
+
+    if event == "Merge Request Hook":
+        attrs = (
+            payload.get("object_attributes")
+            if isinstance(payload.get("object_attributes"), dict)
+            else {}
+        )
+        is_merged = attrs.get("action") == "merge" or attrs.get("state") == "merged"
+        target_branch = attrs.get("target_branch")
+        if not (is_merged and target_branch == repo.default_branch):
+            return {
+                "status": "ignored",
+                "reason": "merge_request_not_merged_to_default_branch",
+            }
+
     run = IndexRun(repo_id=repo.id, trigger="webhook", status="queued")
     session.add(run)
+    repo.status = "indexing"
     await session.commit()
     await session.refresh(run)
 

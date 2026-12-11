@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     ALLOW_LOCAL_GIT_URLS: bool = False
     ALLOW_PRIVATE_GIT_HOSTS: bool = False
     WEBHOOK_MAX_PAYLOAD_BYTES: int = 5_242_880
+    GIT_COMMAND_TIMEOUT_SECONDS: int = 120
+    INDEX_TASK_SOFT_TIME_LIMIT_SECONDS: int = 300
+    INDEX_TASK_TIME_LIMIT_SECONDS: int = 360
 
     CELERY_TASK_ALWAYS_EAGER: bool = False
     GEMINI_API_KEY: str | None = None
