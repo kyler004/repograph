@@ -1,14 +1,25 @@
 import binascii
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from cryptography.fernet import Fernet
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _DEFAULT_DEV_JWT_SECRET = "dev-insecure-jwt-secret-change-me-in-production-32bytes"
+_AI_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def validate_ai_model_name(value: Any, *, field_name: str = "model") -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid AI {field_name} name")
+    stripped = value.strip()
+    if not stripped or ".." in stripped or not _AI_MODEL_NAME_RE.fullmatch(stripped):
+        raise ValueError(f"Invalid AI {field_name} name")
+    return stripped
 
 
 class Settings(BaseSettings):
@@ -37,6 +48,13 @@ class Settings(BaseSettings):
     CELERY_TASK_ALWAYS_EAGER: bool = False
     GEMINI_API_KEY: str | None = None
     OPENAI_API_KEY: str | None = None
+    AI_PROVIDER: Literal["auto", "gemini", "openai", "heuristic"] = "auto"
+    GEMINI_MODEL: str | None = None
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    AI_TIMEOUT_SECONDS: float = Field(default=20.0, ge=1.0, le=120.0)
+    AI_MAX_CONCURRENT_REQUESTS: int = Field(default=10, ge=1, le=100)
+    AI_RATE_LIMIT_PER_MINUTE: int = Field(default=20, ge=1, le=1000)
+    AI_CACHE_TTL_SECONDS: int = Field(default=900, ge=0, le=86400)
 
     JWT_SECRET_KEY: str = _DEFAULT_DEV_JWT_SECRET
     SECRET_ENCRYPTION_KEY: str = ""
@@ -48,6 +66,40 @@ class Settings(BaseSettings):
     BOOTSTRAP_ADMIN_PASSWORD: str | None = None
 
     CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://localhost:5173"]
+
+    @field_validator("AI_PROVIDER", mode="before")
+    @classmethod
+    def _normalize_ai_provider(cls, value: Any) -> Any:
+        if value is None:
+            return "auto"
+        if isinstance(value, str):
+            stripped = value.strip().lower()
+            return stripped or "auto"
+        return value
+
+    @field_validator("GEMINI_MODEL", mode="before")
+    @classmethod
+    def _validate_gemini_model(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            return validate_ai_model_name(stripped, field_name="Gemini model")
+        return validate_ai_model_name(value, field_name="Gemini model")
+
+    @field_validator("OPENAI_MODEL", mode="before")
+    @classmethod
+    def _validate_openai_model(cls, value: Any) -> str:
+        if value is None:
+            return "gpt-4o-mini"
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return "gpt-4o-mini"
+            return validate_ai_model_name(stripped, field_name="OpenAI model")
+        return validate_ai_model_name(value, field_name="OpenAI model")
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
