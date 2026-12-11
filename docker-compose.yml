@@ -39,6 +39,13 @@ services:
       ALLOW_LOCAL_GIT_URLS: ${ALLOW_LOCAL_GIT_URLS:-true}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-20}
+      AI_MAX_CONCURRENT_REQUESTS: ${AI_MAX_CONCURRENT_REQUESTS:-10}
+      AI_RATE_LIMIT_PER_MINUTE: ${AI_RATE_LIMIT_PER_MINUTE:-20}
+      AI_CACHE_TTL_SECONDS: ${AI_CACHE_TTL_SECONDS:-900}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-insecure-jwt-secret-change-me-in-production-32bytes}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
@@ -74,7 +81,6 @@ services:
       SYNC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-repograph}:${POSTGRES_PASSWORD:-repograph}@postgres:5432/${POSTGRES_DB:-repograph}
       REDIS_URL: redis://redis:6379/0
       REPO_STORAGE_DIR: /var/data/repograph/repos
-      ANTIGRAVITY_DIR: /app/.antigravity
       ALLOW_LOCAL_GIT_URLS: ${ALLOW_LOCAL_GIT_URLS:-true}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-insecure-jwt-secret-change-me-in-production-32bytes}
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-}
