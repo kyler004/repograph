@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.parse import urlencode
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -14,6 +15,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import webhooks as webhooks_api
+from app.core.celery_app import celery_app
+from app.core.config import get_settings
+from app.core.database import SyncSessionLocal
+from app.indexer import git_sync
+from app.indexer.pipeline import index_repository
+from app.models.graph import GraphNode
 from app.models.repository import IndexRun, Repository
 
 
@@ -250,3 +257,129 @@ async def test_gitlab_webhook_branch_and_mr_filtering(
     repo_row = await async_session.get(Repository, repo_id)
     assert repo_row is not None
     assert repo_row.status == "indexing"
+
+
+def test_shallow_single_branch_clone_and_missing_branch_failure(
+    clean_db: Path,
+    tmp_path: Path,
+) -> None:
+    remote_dir = tmp_path / "multi_commit_remote"
+    remote_dir.mkdir()
+    subprocess.run(["git", "-C", str(remote_dir), "init", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(remote_dir), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(remote_dir), "config", "user.email", "t@example.com"], check=True)
+
+    for idx in (1, 2, 3):
+        (remote_dir / "mod.py").write_text(f"def step_{idx}():\n    return {idx}\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(remote_dir), "add", "."], check=True, capture_output=True)
+        subprocess.run(
+            ["git", "-C", str(remote_dir), "commit", "-m", f"commit {idx}"],
+            check=True,
+            capture_output=True,
+        )
+
+    repo_id = uuid4()
+    repo_path, sha_3 = git_sync.sync_repository(
+        repo_id=repo_id,
+        git_url=remote_dir.as_uri(),
+        default_branch="main",
+        auth_token=None,
+        storage_dir=str(clean_db),
+    )
+
+    rev_count = subprocess.check_output(
+        ["git", "-C", str(repo_path), "rev-list", "--count", "HEAD"],
+        text=True,
+    ).strip()
+    assert rev_count == "1"
+
+    # Push a 4th commit and verify subsequent fetch updates cleanly while staying shallow
+    (remote_dir / "mod.py").write_text("def step_4():\n    return 4\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(remote_dir), "add", "."], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(remote_dir), "commit", "-m", "commit 4"],
+        check=True,
+        capture_output=True,
+    )
+    repo_path_2, sha_4 = git_sync.sync_repository(
+        repo_id=repo_id,
+        git_url=remote_dir.as_uri(),
+        default_branch="main",
+        auth_token=None,
+        storage_dir=str(clean_db),
+    )
+    assert sha_4 != sha_3
+    assert "def step_4()" in (repo_path_2 / "mod.py").read_text(encoding="utf-8")
+    rev_count_after = subprocess.check_output(
+        ["git", "-C", str(repo_path_2), "rev-list", "--count", "HEAD"],
+        text=True,
+    ).strip()
+    assert rev_count_after == "1"
+
+    # Requesting a non-existent branch fails explicitly on both fresh clone and existing clone
+    with pytest.raises(RuntimeError):
+        git_sync.sync_repository(
+            repo_id=uuid4(),
+            git_url=remote_dir.as_uri(),
+            default_branch="does-not-exist",
+            auth_token=None,
+            storage_dir=str(clean_db),
+        )
+    with pytest.raises(RuntimeError):
+        git_sync.sync_repository(
+            repo_id=repo_id,
+            git_url=remote_dir.as_uri(),
+            default_branch="does-not-exist",
+            auth_token=None,
+            storage_dir=str(clean_db),
+        )
+
+
+def test_branch_validation_non_ascii_files_and_timeouts(
+    clean_db: Path,
+    tmp_path: Path,
+) -> None:
+    for bad_branch in ("", "  ", "--evil", "feat..bad", "bad@{1}", "trail/", "trail.", "bad branch"):
+        with pytest.raises(ValueError):
+            git_sync._validate_branch_name(bad_branch)
+
+    assert git_sync._validate_branch_name("release/v1.0") == "release/v1.0"
+
+    https_env = git_sync._build_git_env("https://github.com/org/repo.git", None)
+    assert https_env["GIT_TERMINAL_PROMPT"] == "0"
+    assert https_env["GIT_HTTP_LOW_SPEED_LIMIT"] == "1000"
+    assert https_env["GIT_HTTP_LOW_SPEED_TIME"] == "30"
+
+    settings = get_settings()
+    assert celery_app.conf.task_soft_time_limit == settings.INDEX_TASK_SOFT_TIME_LIMIT_SECONDS
+    assert celery_app.conf.task_time_limit == settings.INDEX_TASK_TIME_LIMIT_SECONDS
+
+    # Non-ASCII filename discovery & AST indexing (requires git ls-files -s -z)
+    remote_dir = tmp_path / "non_ascii_remote"
+    (remote_dir / "src").mkdir(parents=True)
+    subprocess.run(["git", "-C", str(remote_dir), "init", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(remote_dir), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(remote_dir), "config", "user.email", "t@example.com"], check=True)
+    (remote_dir / "src" / "café_utils.py").write_text(
+        "def brew_espresso():\n    return 'ok'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(remote_dir), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(remote_dir), "commit", "-m", "non-ascii"], check=True, capture_output=True)
+
+    with SyncSessionLocal() as sync_sess:
+        repo = Repository(
+            name="non-ascii-repo",
+            git_url=remote_dir.as_uri(),
+            default_branch="main",
+        )
+        sync_sess.add(repo)
+        sync_sess.commit()
+        run = index_repository(sync_sess, repo.id)
+        assert run.status == "succeeded"
+        assert run.files_scanned == 1
+        nodes = list(
+            sync_sess.scalars(select(GraphNode).where(GraphNode.repo_id == repo.id)).all()
+        )
+        assert any(n.name == "brew_espresso" for n in nodes)
+        assert any(n.file_path == "src/café_utils.py" for n in nodes)
+

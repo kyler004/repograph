@@ -10,6 +10,7 @@ from uuid import UUID
 
 from git import GitCommandError, Repo
 
+from app.core.config import get_settings
 from app.core.crypto import redact_secret_text
 from app.core.git_url import validate_git_url_network, validate_git_url_syntax
 
@@ -37,15 +38,31 @@ def _normalize_git_source(git_url: str) -> str:
     return validate_git_url_syntax(git_url)
 
 
+def _validate_branch_name(branch: str) -> str:
+    cleaned = branch.strip()
+    if not cleaned:
+        raise ValueError("Invalid git branch name.")
+    if cleaned.startswith("-") or cleaned.endswith(("/", ".")):
+        raise ValueError("Invalid git branch name.")
+    if ".." in cleaned or "@{" in cleaned or "\\" in cleaned:
+        raise ValueError("Invalid git branch name.")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in cleaned):
+        raise ValueError("Invalid git branch name.")
+    return cleaned
+
+
 def _build_git_env(git_url: str, auth_token: str | None) -> dict[str, str]:
     env: dict[str, str] = {"GIT_TERMINAL_PROMPT": "0"}
-    token = auth_token.strip() if auth_token else ""
-    if not token:
-        return env
-
     parsed = urlparse(git_url)
     scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https") or not parsed.netloc:
+    if scheme not in ("http", "https"):
+        return env
+
+    env["GIT_HTTP_LOW_SPEED_LIMIT"] = "1000"
+    env["GIT_HTTP_LOW_SPEED_TIME"] = "30"
+
+    token = auth_token.strip() if auth_token else ""
+    if not token or not parsed.netloc:
         return env
 
     hostname = (parsed.hostname or "").lower()
@@ -70,9 +87,11 @@ def sync_repository(
     auth_token: str | None,
     storage_dir: str,
 ) -> tuple[Path, str]:
+    branch = _validate_branch_name(default_branch)
     validate_git_url_network(git_url)
     clean_source = _normalize_git_source(git_url)
     git_env = _build_git_env(clean_source, auth_token)
+    timeout = get_settings().GIT_COMMAND_TIMEOUT_SECONDS
 
     base_dir = Path(storage_dir)
     base_dir.mkdir(parents=True, exist_ok=True)
@@ -83,33 +102,40 @@ def sync_repository(
             if repo_path.exists():
                 # Ensure clean directory if partial clone left behind
                 shutil.rmtree(repo_path)
-            logger.info("Cloning repository %s into %s", clean_source, repo_path)
-            repo = Repo.clone_from(clean_source, str(repo_path), env=git_env)
-            clear_keys = {k: None for k in git_env if k != "GIT_TERMINAL_PROMPT"}
+            logger.info("Cloning repository %s (branch=%s) into %s", clean_source, branch, repo_path)
+            repo = Repo.clone_from(
+                clean_source,
+                str(repo_path),
+                env=git_env,
+                branch=branch,
+                depth=1,
+                single_branch=True,
+            )
+            clear_keys = {k: None for k in git_env if k.startswith("GIT_CONFIG_")}
             if clear_keys:
                 repo.git.update_environment(**clear_keys)
         else:
             repo = Repo(str(repo_path))
             origin = repo.remotes.origin
             origin.set_url(clean_source)
+            refspec = f"+refs/heads/{branch}:refs/remotes/origin/{branch}"
             with repo.git.custom_environment(**git_env):
-                origin.fetch(prune=True)
+                origin.fetch(
+                    refspec=refspec,
+                    depth=1,
+                    prune=True,
+                    kill_after_timeout=timeout,
+                )
 
-        # Checkout target branch cleanly
-        target_ref = f"origin/{default_branch}"
+        target_ref = f"origin/{branch}"
         available_refs = {ref.name for ref in repo.references}
 
         if target_ref in available_refs:
-            repo.git.checkout("-B", default_branch, target_ref)
-            repo.git.reset("--hard", target_ref)
-        elif default_branch in available_refs:
-            repo.git.checkout(default_branch)
+            repo.git.checkout("-f", "-B", branch, target_ref, kill_after_timeout=timeout)
+        elif branch in available_refs:
+            repo.git.checkout("-f", branch, kill_after_timeout=timeout)
         else:
-            # Fallback to remote HEAD if requested branch name isn't present
-            try:
-                repo.git.checkout("HEAD")
-            except GitCommandError:
-                pass
+            raise RuntimeError(f"Default branch '{branch}' not found in repository")
 
         commit_sha = repo.head.commit.hexsha
         return repo_path, commit_sha
@@ -123,11 +149,13 @@ def _is_ignored(rel_path: str) -> bool:
 
 
 def discover_files_with_hashes(repo_path: Path) -> dict[str, str]:
+    timeout = get_settings().GIT_COMMAND_TIMEOUT_SECONDS
     result = subprocess.run(
         ["git", "-C", str(repo_path), "ls-files", "-s", "-z"],
         capture_output=True,
         text=True,
         check=True,
+        timeout=timeout,
     )
     repo_root = repo_path.resolve()
     files: dict[str, str] = {}

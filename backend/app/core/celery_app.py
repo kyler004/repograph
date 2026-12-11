@@ -22,6 +22,8 @@ celery_app.conf.update(
     task_always_eager=settings.CELERY_TASK_ALWAYS_EAGER,
     task_eager_propagates=True,
     worker_prefetch_multiplier=1,
+    task_soft_time_limit=settings.INDEX_TASK_SOFT_TIME_LIMIT_SECONDS,
+    task_time_limit=settings.INDEX_TASK_TIME_LIMIT_SECONDS,
 )
 
 
