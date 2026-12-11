@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, async_engine
 from app.core.security import hash_password, normalize_email
 from app.models.auth import User
+from app.services.ai.guardrails import close_ai_redis_client
 from app.services.ai.providers import close_ai_http_client
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         await close_ai_http_client()
+        await close_ai_redis_client()
 
 
 app = FastAPI(

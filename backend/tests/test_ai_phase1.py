@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import uuid
@@ -9,10 +10,18 @@ import httpx
 import pytest
 from httpx import AsyncClient
 from pydantic import ValidationError
+from sqlalchemy import update
 
 from app.core.config import Settings, get_settings, validate_ai_model_name
 from app.core.crypto import redact_secret_text
+from app.core.database import SyncSessionLocal, async_engine
+from app.models.repository import Repository
 from app.schemas.ai import LLMImpactBriefOutput
+from app.services import impact_brief_service
+from app.services.ai.guardrails import (
+    reset_ai_guardrails_state,
+    set_ai_redis_client,
+)
 from app.services.ai.heuristic import (
     build_heuristic_brief,
     compute_risk_level,
@@ -757,6 +766,322 @@ async def test_spec_loader_warns_on_missing_spec_or_bad_model_and_still_serves(
         assert resp.json()["source_mode"] == "llm"
         assert "Impact analyst spec not found" in caplog.text
         assert any("gemini-2.5-flash:generateContent" in u for u in called_urls)
+    finally:
+        set_ai_http_client(None)
+        await mock_client.aclose()
+
+
+def _gemini_ok_response(
+    summary: str = "LLM summary",
+    risk_level: str = "High",
+    breaking_risks: list[str] | None = None,
+) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "candidates": [
+                {
+                    "finishReason": "STOP",
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {
+                                        "risk_level": risk_level,
+                                        "summary": summary,
+                                        "breaking_risks": (
+                                            ["Contract updated"]
+                                            if breaking_risks is None
+                                            else breaking_risks
+                                        ),
+                                        "migration_checklist_markdown": "- [ ] Verify callers",
+                                    }
+                                )
+                            }
+                        ]
+                    },
+                }
+            ]
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_impact_brief_releases_db_pool_before_llm_call(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Note: Do NOT request `async_session` fixture here so no extra connection is open.
+    _repo_id, node_id = await _seed_billing_invoice_node(admin_client, fixture_git_repos)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyPoolCheckKey")
+    get_settings.cache_clear()
+
+    observed_checkedout: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        observed_checkedout.append(async_engine.pool.checkedout())
+        return _gemini_ok_response("Pool check OK")
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    set_ai_http_client(mock_client)
+    try:
+        resp = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["source_mode"] == "llm"
+        assert observed_checkedout == [0]
+        assert async_engine.pool.checkedout() == 0
+    finally:
+        set_ai_http_client(None)
+        await mock_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ai_rate_limit_per_user_and_redis_lua_cache(
+    admin_client: AsyncClient,
+    viewer_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _repo_id, node_id = await _seed_billing_invoice_node(admin_client, fixture_git_repos)
+    monkeypatch.setenv("AI_RATE_LIMIT_PER_MINUTE", "2")
+    monkeypatch.setenv("AI_CACHE_TTL_SECONDS", "0")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyRateLimitKey")
+    get_settings.cache_clear()
+
+    mock_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _req: _gemini_ok_response("Rate limit test"))
+    )
+    set_ai_http_client(mock_client)
+    try:
+        # Viewer: first 2 succeed, 3rd is rate-limited with 429 + Retry-After
+        for _ in range(2):
+            r_ok = await viewer_client.post(
+                "/api/v1/ai/impact-brief",
+                json={"node_id": node_id, "direction": "both", "depth": 3},
+            )
+            assert r_ok.status_code == 200
+
+        r_429 = await viewer_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r_429.status_code == 429
+        assert int(r_429.headers["retry-after"]) >= 1
+
+        # Per-user isolation: admin_client is unaffected by viewer_client's limit
+        r_admin = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r_admin.status_code == 200
+    finally:
+        set_ai_http_client(None)
+        await mock_client.aclose()
+
+    # Fake async Redis client exercising Lua rate limiter + Redis cache GET/SETEX
+    reset_ai_guardrails_state()
+    monkeypatch.setenv("AI_CACHE_TTL_SECONDS", "120")
+    get_settings.cache_clear()
+
+    class FakeAsyncRedis:
+        def __init__(self) -> None:
+            self.counts: dict[str, int] = {}
+            self.kv: dict[str, tuple[int, str]] = {}
+            self.eval_calls = 0
+            self.get_calls = 0
+            self.setex_calls = 0
+
+        async def eval(self, _script: str, _numkeys: int, key: str, window: int) -> list[int]:
+            self.eval_calls += 1
+            self.counts[key] = self.counts.get(key, 0) + 1
+            return [self.counts[key], int(window)]
+
+        async def get(self, key: str) -> str | None:
+            self.get_calls += 1
+            item = self.kv.get(key)
+            return item[1] if item is not None else None
+
+        async def setex(self, key: str, ttl: int, value: str) -> None:
+            self.setex_calls += 1
+            self.kv[key] = (ttl, value)
+
+    fake_redis = FakeAsyncRedis()
+    set_ai_redis_client(fake_redis)
+
+    llm_calls = 0
+
+    def counting_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal llm_calls
+        llm_calls += 1
+        return _gemini_ok_response("Cached via Redis")
+
+    mock_client_redis = httpx.AsyncClient(transport=httpx.MockTransport(counting_handler))
+    set_ai_http_client(mock_client_redis)
+    try:
+        r1 = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r1.status_code == 200
+        assert r1.json()["summary"] == "Cached via Redis"
+
+        r2 = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r2.status_code == 200
+        assert r2.json()["summary"] == "Cached via Redis"
+
+        # 3rd call hits Redis Lua rate limiter (limit=2)
+        r3 = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r3.status_code == 429
+        assert int(r3.headers["retry-after"]) == 60
+        assert llm_calls == 1
+        assert fake_redis.eval_calls == 3
+        assert fake_redis.get_calls == 2
+        assert fake_redis.setex_calls == 1
+    finally:
+        set_ai_http_client(None)
+        set_ai_redis_client(None)
+        await mock_client_redis.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ai_concurrency_cap_degrades_gracefully_to_heuristic(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _repo_id, node_id = await _seed_billing_invoice_node(admin_client, fixture_git_repos)
+    monkeypatch.setenv("AI_MAX_CONCURRENT_REQUESTS", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyConcurrencyKey")
+    get_settings.cache_clear()
+    monkeypatch.setattr(impact_brief_service, "_LLM_SLOT_WAIT_TIMEOUT", 0.05)
+
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    async def gated_handler(_request: httpx.Request) -> httpx.Response:
+        first_started.set()
+        await release_first.wait()
+        return _gemini_ok_response("First slow LLM succeeded")
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(gated_handler))
+    set_ai_http_client(mock_client)
+    try:
+        task1 = asyncio.create_task(
+            admin_client.post(
+                "/api/v1/ai/impact-brief",
+                json={
+                    "node_id": node_id,
+                    "direction": "both",
+                    "depth": 3,
+                    "change_description": "first",
+                },
+            )
+        )
+        await asyncio.wait_for(first_started.wait(), timeout=2.0)
+
+        resp2 = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={
+                "node_id": node_id,
+                "direction": "both",
+                "depth": 3,
+                "change_description": "second",
+            },
+        )
+        assert resp2.status_code == 200
+        assert resp2.json()["source_mode"] == "heuristic"
+
+        release_first.set()
+        resp1 = await task1
+        assert resp1.status_code == 200
+        assert resp1.json()["source_mode"] == "llm"
+        assert resp1.json()["summary"] == "First slow LLM succeeded"
+    finally:
+        release_first.set()
+        set_ai_http_client(None)
+        await mock_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_ai_response_cache_hit_commit_invalidation_and_never_caches_heuristic(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo_id, node_id = await _seed_billing_invoice_node(admin_client, fixture_git_repos)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyCacheTestKey")
+    monkeypatch.setenv("AI_CACHE_TTL_SECONDS", "300")
+    get_settings.cache_clear()
+
+    mode = {"fail": True}
+    call_count = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        if mode["fail"]:
+            return httpx.Response(500, json={"error": "temporary outage"})
+        return _gemini_ok_response(f"LLM summary call #{call_count}")
+
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    set_ai_http_client(mock_client)
+    try:
+        # 1. Transient failure returns heuristic and MUST NOT be cached
+        r_fail = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r_fail.status_code == 200
+        assert r_fail.json()["source_mode"] == "heuristic"
+        assert call_count == 1
+
+        # 2. Recovery calls LLM and caches response
+        mode["fail"] = False
+        r_llm1 = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r_llm1.status_code == 200
+        assert r_llm1.json()["source_mode"] == "llm"
+        assert r_llm1.json()["summary"] == "LLM summary call #2"
+        assert call_count == 2
+
+        # 3. Identical repeat call hits cache (provider NOT called again)
+        r_llm2 = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r_llm2.status_code == 200
+        assert r_llm2.json()["summary"] == "LLM summary call #2"
+        assert call_count == 2
+
+        # 4. Updating last_indexed_commit busts cache
+        with SyncSessionLocal() as sync_sess:
+            sync_sess.execute(
+                update(Repository)
+                .where(Repository.id == uuid.UUID(repo_id))
+                .values(last_indexed_commit="deadbeef" * 5)
+            )
+            sync_sess.commit()
+
+        r_llm3 = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert r_llm3.status_code == 200
+        assert r_llm3.json()["source_mode"] == "llm"
+        assert r_llm3.json()["summary"] == "LLM summary call #3"
+        assert call_count == 3
     finally:
         set_ai_http_client(None)
         await mock_client.aclose()
