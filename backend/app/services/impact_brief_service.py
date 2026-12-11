@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import defaultdict
 from typing import Any
 from uuid import UUID
 
@@ -11,6 +10,8 @@ import yaml
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.schemas.ai import BlastDirection
+from app.services.ai.heuristic import build_heuristic_brief, compute_subgraph_stats
 from app.services.graph_service import get_blast_radius
 
 logger = logging.getLogger(__name__)
@@ -30,129 +31,10 @@ def _load_impact_analyst_spec() -> tuple[dict[str, Any], str]:
     return {}, raw
 
 
-def _build_heuristic_brief(
-    target: dict[str, Any],
-    subgraph: dict[str, Any],
-    change_description: str | None,
-) -> dict[str, Any]:
-    nodes = subgraph["nodes"]
-    edges = subgraph["edges"]
-    metrics = subgraph["metrics"]
-    target_id = str(target["id"])
-
-    by_repo_nodes: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    by_repo_files: dict[str, set[str]] = defaultdict(set)
-    direct_callers_by_repo: dict[str, int] = defaultdict(int)
-
-    node_by_id = {str(n["id"]): n for n in nodes}
-    for n in nodes:
-        if str(n["id"]) == target_id:
-            continue
-        rname = n["repo_name"]
-        by_repo_nodes[rname].append(n)
-        by_repo_files[rname].add(n["file_path"])
-        if n["depth"] == 1:
-            direct_callers_by_repo[rname] += 1
-
-    impacted_repos = []
-    for rname in sorted(by_repo_nodes.keys()):
-        impacted_repos.append(
-            {
-                "repo_name": rname,
-                "affected_nodes": len(by_repo_nodes[rname]),
-                "affected_files": len(by_repo_files[rname]),
-                "direct_callers": direct_callers_by_repo[rname],
-            }
-        )
-
-    total_other = max(0, len(nodes) - 1)
-    cross_edges = metrics["cross_repo_edges"]
-    external_repos = [r for r in metrics["impacted_repos"] if r != target["repo_name"]]
-    hop1_count = sum(1 for n in nodes if n["depth"] == 1)
-
-    # Risk scoring matching .antigravity/subagents/impact-analyst.md rubric
-    if (
-        (target["node_type"] == "api_endpoint" and cross_edges >= 2)
-        or (len(external_repos) >= 1 and total_other >= 10)
-        or (cross_edges >= 2 and len(external_repos) >= 1)
-        or total_other >= 15
-    ):
-        risk_level = "Critical"
-    elif cross_edges >= 1 or len(external_repos) >= 1 or hop1_count >= 8:
-        risk_level = "High"
-    elif total_other >= 3 or len({n["file_path"] for n in nodes}) >= 2:
-        risk_level = "Medium"
-    else:
-        risk_level = "Low"
-
-    cross_bridges = [e for e in edges if e["is_cross_repo"]]
-    breaking_risks: list[str] = []
-    if cross_bridges:
-        for ce in cross_bridges[:5]:
-            s = node_by_id.get(str(ce["source_node_id"]))
-            t = node_by_id.get(str(ce["target_node_id"]))
-            route = (ce.get("metadata") or {}).get("server_route") or (t or {}).get("normalized_route") or "API contract"
-            if s and t:
-                breaking_risks.append(
-                    f"Cross-repo contract break on `{route}`: `{s['repo_name']}` (`{s['file_path']}:{ce.get('call_site_line') or s['start_line']}`) depends on `{t['repo_name']}` (`{t['name']}`)."
-                )
-    if target["node_type"] == "api_endpoint":
-        breaking_risks.append(
-            f"HTTP contract signature or response schema changes to `{target.get('normalized_route') or target['name']}` require synchronized client updates."
-        )
-    if hop1_count > 0:
-        breaking_risks.append(
-            f"{hop1_count} direct neighbor symbol(s) at hop 1 rely directly on `{target['name']}`'s signature or return type."
-        )
-    if not breaking_risks:
-        breaking_risks.append(
-            f"No external cross-repo callers detected for `{target['name']}`; verify local unit tests in `{target['repo_name']}`."
-        )
-
-    intent_clause = f" Intent: {change_description.strip()}." if change_description else ""
-    summary = (
-        f"Modifying `{target['qualified_name']}` ({target['node_type']}) impacts "
-        f"{total_other} symbol(s) across {len(metrics['impacted_repos'])} repository/ies "
-        f"with {cross_edges} cross-repository API contract link(s).{intent_clause}"
-    )
-
-    checklist_lines = [
-        f"### Migration Checklist for `{target['name']}` ({risk_level} Risk)",
-        "",
-        f"- [ ] **Origin Symbol:** Review `{target['repo_name']}` `{target['file_path']}:{target['start_line']}-{target['end_line']}` (`{target['name']}`).",
-    ]
-    for ce in cross_bridges[:5]:
-        s = node_by_id.get(str(ce["source_node_id"]))
-        if s:
-            checklist_lines.append(
-                f"- [ ] **Cross-Repo Consumer ({s['repo_name']}):** Update client call `{s['name']}` in `{s['file_path']}` (line {ce.get('call_site_line') or s['start_line']})."
-            )
-    for n in sorted((x for x in nodes if str(x["id"]) != target_id), key=lambda x: (x["depth"], x["repo_name"]))[:8]:
-        checklist_lines.append(
-            f"- [ ] **Hop {n['depth']} ({n['repo_name']}):** Verify `{n['name']}` in `{n['file_path']}:{n['start_line']}`."
-        )
-    checklist_lines.append(
-        f"- [ ] **Verification:** Run contract & integration tests across {', '.join(metrics['impacted_repos'])}."
-    )
-
-    return {
-        "node_id": target["id"],
-        "qualified_name": target["qualified_name"],
-        "risk_level": risk_level,
-        "source_mode": "heuristic",
-        "summary": summary,
-        "impacted_repositories": impacted_repos,
-        "breaking_risks": breaking_risks,
-        "migration_checklist_markdown": "\n".join(checklist_lines),
-        "total_impacted_nodes": total_other,
-        "cross_repo_edges": cross_edges,
-    }
-
-
 async def generate_impact_brief(
     session: AsyncSession,
     node_id: UUID,
-    direction: str = "both",
+    direction: BlastDirection = "both",
     depth: int = 3,
     change_description: str | None = None,
 ) -> dict[str, Any] | None:
@@ -167,7 +49,8 @@ async def generate_impact_brief(
         return None
 
     target = next((n for n in subgraph["nodes"] if n["id"] == node_id), subgraph["nodes"][0])
-    heuristic = _build_heuristic_brief(target, subgraph, change_description)
+    stats = compute_subgraph_stats(target, subgraph, direction)
+    heuristic = build_heuristic_brief(target, subgraph, stats, change_description).model_dump()
 
     settings = get_settings()
     if not settings.GEMINI_API_KEY and not settings.OPENAI_API_KEY:
