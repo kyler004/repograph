@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -20,6 +21,13 @@ from app.models.graph import GraphEdge, GraphNode, UnresolvedReference
 from app.models.repository import IndexRun, Repository
 
 logger = logging.getLogger(__name__)
+
+_REPO_INDEX_LOCK_NS = 101
+
+
+def _repo_lock_key(repo_id: UUID) -> int:
+    digest = hashlib.sha256(repo_id.bytes).digest()
+    return int.from_bytes(digest[:4], "big", signed=True)
 
 
 def _parse_file(
@@ -64,6 +72,17 @@ def index_repository(
 
     decrypted_token: str | None = None
     try:
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(:ns, :key)"),
+            {"ns": _REPO_INDEX_LOCK_NS, "key": _repo_lock_key(repo_id)},
+        )
+        repo = session.get(Repository, repo_id, populate_existing=True)
+        if repo is None:
+            raise ValueError(f"Repository {repo_id} not found")
+        run = session.get(IndexRun, run_id_val, populate_existing=True)
+        if run is None:
+            raise ValueError(f"IndexRun {run_id_val} not found")
+
         decrypted_token = decrypt_secret(repo.auth_token)
         repo_path, commit_sha = sync_repository(
             repo_id=repo.id,
@@ -96,6 +115,36 @@ def index_repository(
             changed_files = [
                 fp for fp, sha in current_files.items() if existing_hashes.get(fp) != sha
             ]
+
+            if (
+                repo.last_indexed_commit == commit_sha
+                and not changed_files
+                and not removed_files
+                and existing_hashes
+            ):
+                total_repo_edges = session.scalar(
+                    select(func.count(GraphEdge.id)).where(
+                        GraphEdge.source_node_id.in_(
+                            select(GraphNode.id).where(GraphNode.repo_id == repo.id)
+                        )
+                    )
+                ) or 0
+                repo.status = "ready"
+                repo.last_error = None
+                run.files_changed = 0
+                run.nodes_upserted = 0
+                run.edges_created = int(total_repo_edges)
+                run.status = "succeeded"
+                run.finished_at = datetime.now(timezone.utc)
+                session.commit()
+                logger.info(
+                    "Skipped unchanged repo=%s commit=%s files=%d",
+                    repo.name,
+                    commit_sha[:8],
+                    run.files_scanned,
+                )
+                return run
+
             stale_files = removed_files + [fp for fp in changed_files if fp in existing_hashes]
             if stale_files:
                 session.execute(
@@ -178,8 +227,8 @@ def index_repository(
         intra_edges = resolve_intra_repo_references(session, repo.id, repo_path)
         session.flush()
 
-        # Pass 3: Global cross-repo contract stitching
-        api_edges = stitch_cross_repo_contracts(session)
+        # Pass 3: Scoped cross-repo contract stitching
+        api_edges = stitch_cross_repo_contracts(session, repo_id=repo.id)
 
         total_repo_edges = session.scalar(
             select(func.count(GraphEdge.id)).where(

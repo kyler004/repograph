@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.parse import urlencode
@@ -19,8 +20,10 @@ from app.core.celery_app import celery_app
 from app.core.config import get_settings
 from app.core.database import SyncSessionLocal
 from app.indexer import git_sync
+from app.indexer import pipeline as pipeline_mod
+from app.indexer.contract_linker import stitch_cross_repo_contracts
 from app.indexer.pipeline import index_repository
-from app.models.graph import GraphNode
+from app.models.graph import GraphEdge, GraphNode
 from app.models.repository import IndexRun, Repository
 
 
@@ -382,4 +385,150 @@ def test_branch_validation_non_ascii_files_and_timeouts(
         )
         assert any(n.name == "brew_espresso" for n in nodes)
         assert any(n.file_path == "src/café_utils.py" for n in nodes)
+
+
+def test_unchanged_commit_short_circuits_and_force_full_runs(
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with SyncSessionLocal() as sync_sess:
+        repo = Repository(
+            name="billing-api",
+            git_url=fixture_git_repos["billing_api"].as_uri(),
+            default_branch="main",
+        )
+        sync_sess.add(repo)
+        sync_sess.commit()
+        repo_id = repo.id
+
+        run1 = index_repository(sync_sess, repo_id)
+        assert run1.status == "succeeded"
+        assert run1.edges_created > 0
+
+        resolve_calls = 0
+        stitch_calls = 0
+        real_resolve = pipeline_mod.resolve_intra_repo_references
+        real_stitch = pipeline_mod.stitch_cross_repo_contracts
+
+        def _spy_resolve(*args, **kwargs):
+            nonlocal resolve_calls
+            resolve_calls += 1
+            return real_resolve(*args, **kwargs)
+
+        def _spy_stitch(*args, **kwargs):
+            nonlocal stitch_calls
+            stitch_calls += 1
+            return real_stitch(*args, **kwargs)
+
+        monkeypatch.setattr(pipeline_mod, "resolve_intra_repo_references", _spy_resolve)
+        monkeypatch.setattr(pipeline_mod, "stitch_cross_repo_contracts", _spy_stitch)
+
+        # Unchanged commit with force_full=False skips Pass 1/2/3
+        run2 = index_repository(sync_sess, repo_id, force_full=False)
+        assert run2.status == "succeeded"
+        assert run2.files_changed == 0
+        assert run2.nodes_upserted == 0
+        assert run2.edges_created == run1.edges_created
+        assert resolve_calls == 0
+        assert stitch_calls == 0
+
+        # force_full=True bypasses short-circuit and runs Pass 2 & Pass 3
+        run3 = index_repository(sync_sess, repo_id, force_full=True)
+        assert run3.status == "succeeded"
+        assert run3.edges_created == run1.edges_created
+        assert resolve_calls == 1
+        assert stitch_calls == 1
+
+
+def test_scoped_stitch_cross_repo_contracts_preserves_other_repo_edges(
+    fixture_git_repos: dict[str, Path],
+    tmp_path: Path,
+) -> None:
+    helper_dir = tmp_path / "helper_svc"
+    helper_dir.mkdir()
+    subprocess.run(["git", "-C", str(helper_dir), "init", "-b", "main"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(helper_dir), "config", "user.name", "Test"], check=True)
+    subprocess.run(["git", "-C", str(helper_dir), "config", "user.email", "t@example.com"], check=True)
+    (helper_dir / "helper.py").write_text("def helper_fn():\n    return 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(helper_dir), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(helper_dir), "commit", "-m", "init"], check=True, capture_output=True)
+
+    with SyncSessionLocal() as sync_sess:
+        billing = Repository(
+            name="billing-api",
+            git_url=fixture_git_repos["billing_api"].as_uri(),
+            default_branch="main",
+        )
+        portal = Repository(
+            name="web-portal",
+            git_url=fixture_git_repos["web_portal"].as_uri(),
+            default_branch="main",
+        )
+        helper = Repository(
+            name="helper-svc",
+            git_url=helper_dir.as_uri(),
+            default_branch="main",
+        )
+        sync_sess.add_all([billing, portal, helper])
+        sync_sess.commit()
+
+        assert index_repository(sync_sess, billing.id).status == "succeeded"
+        assert index_repository(sync_sess, portal.id).status == "succeeded"
+
+        before_ids = {
+            row
+            for row in sync_sess.scalars(
+                select(GraphEdge.id).where(GraphEdge.edge_type == "CALLS_API")
+            ).all()
+        }
+        assert len(before_ids) >= 5
+
+        assert index_repository(sync_sess, helper.id).status == "succeeded"
+        stitch_cross_repo_contracts(sync_sess, repo_id=helper.id)
+        sync_sess.commit()
+
+        after_ids = {
+            row
+            for row in sync_sess.scalars(
+                select(GraphEdge.id).where(GraphEdge.edge_type == "CALLS_API")
+            ).all()
+        }
+        assert after_ids == before_ids
+
+
+def test_concurrent_index_repository_serializes_cleanly(
+    fixture_git_repos: dict[str, Path],
+) -> None:
+    with SyncSessionLocal() as sync_sess:
+        billing = Repository(
+            name="billing-api-concurrent",
+            git_url=fixture_git_repos["billing_api"].as_uri(),
+            default_branch="main",
+        )
+        sync_sess.add(billing)
+        sync_sess.commit()
+        repo_id = billing.id
+
+    def _run_worker() -> tuple[str, int, int]:
+        with SyncSessionLocal() as worker_sess:
+            run = index_repository(worker_sess, repo_id, force_full=True)
+            return run.status, run.nodes_upserted, run.edges_created
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(_run_worker)
+        f2 = pool.submit(_run_worker)
+        res1 = f1.result(timeout=30)
+        res2 = f2.result(timeout=30)
+
+    assert res1[0] == "succeeded"
+    assert res2[0] == "succeeded"
+    assert res1[1] == res2[1] and res1[1] > 0
+    assert res1[2] == res2[2] and res1[2] > 0
+
+    with SyncSessionLocal() as verify_sess:
+        node_count = verify_sess.scalar(
+            select(func.count(GraphNode.id)).where(GraphNode.repo_id == repo_id)
+        )
+        assert int(node_count or 0) == res1[1]
+
 
