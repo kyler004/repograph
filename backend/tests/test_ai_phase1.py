@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import json
+import logging
 import uuid
+from pathlib import Path
 
+import httpx
 import pytest
+from httpx import AsyncClient
 from pydantic import ValidationError
 
-from app.core.config import Settings, validate_ai_model_name
+from app.core.config import Settings, get_settings, validate_ai_model_name
 from app.core.crypto import redact_secret_text
 from app.schemas.ai import LLMImpactBriefOutput
 from app.services.ai.heuristic import (
@@ -13,6 +18,14 @@ from app.services.ai.heuristic import (
     compute_risk_level,
     compute_subgraph_stats,
 )
+from app.services.ai.providers import (
+    AIProviderError,
+    GeminiProvider,
+    OpenAIProvider,
+    build_provider_chain,
+    set_ai_http_client,
+)
+from app.services.impact_brief_service import clear_spec_cache
 
 
 def test_redact_secret_text_scrubs_ai_headers_query_params_and_raw_keys() -> None:
@@ -404,4 +417,347 @@ def test_heuristic_stats_file_dedup_direction_and_checklist_dedup() -> None:
     assert "Cross-Repo Consumer (web-portal)" in checklist
     assert "Hop 1 (billing-api)" in checklist
     assert checklist.index("mobile-app") < checklist.index("web-portal")
+
+
+async def _seed_billing_invoice_node(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+) -> tuple[str, str]:
+    repo_resp = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "billing-api",
+            "git_url": fixture_git_repos["billing_api"].as_uri(),
+            "default_branch": "main",
+        },
+    )
+    assert repo_resp.status_code == 201, repo_resp.text
+    search_resp = await admin_client.get("/api/v1/symbols/search", params={"q": "create_invoice"})
+    assert search_resp.status_code == 200
+    node_id = next(n["id"] for n in search_resp.json() if n["name"] == "create_invoice")
+    return repo_resp.json()["id"], node_id
+
+
+@pytest.mark.asyncio
+async def test_gemini_provider_uses_header_auth_schema_and_redacts_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret_key = "AIzaSyGeminiSuperSecretToken98765"
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["params"] = dict(request.url.params)
+        captured["headers"] = {k.lower(): v for k, v in request.headers.items()}
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "risk_level": "High",
+                                            "summary": "Changes create_invoice endpoint.",
+                                            "breaking_risks": [],
+                                            "migration_checklist_markdown": "- [ ] Verify callers",
+                                        }
+                                    )
+                                }
+                            ]
+                        },
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = GeminiProvider(secret_key, "gemini-2.5-flash", client=client)
+        out = await provider.generate("system", {"target": "x"}, timeout=5.0)
+
+    assert out.risk_level == "High"
+    assert out.breaking_risks == []
+    assert "key" not in captured["params"]
+    assert captured["headers"].get("x-goog-api-key") == secret_key
+    gen_cfg = captured["body"]["generationConfig"]
+    assert gen_cfg["responseMimeType"] == "application/json"
+    assert "responseSchema" in gen_cfg
+    assert "additionalProperties" not in json.dumps(gen_cfg["responseSchema"])
+
+    # Verify HTTP 429 error redacts secret key completely
+    def error_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"message": f"rate limited for {secret_key}"}})
+
+    caplog.set_level(logging.WARNING)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(error_handler)) as client:
+        provider = GeminiProvider(secret_key, "gemini-2.5-flash", client=client)
+        with pytest.raises(AIProviderError) as exc_info:
+            await provider.generate("system", {"target": "x"}, timeout=5.0)
+    assert exc_info.value.status_code == 429
+    assert secret_key not in exc_info.value.reason
+    assert secret_key not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_openai_provider_uses_configured_model_json_schema_and_redacts_401() -> None:
+    secret_key = "sk-openai-super-secret-token-4321"
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["headers"] = {k.lower(): v for k, v in request.headers.items()}
+        captured["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "risk_level": "Medium",
+                                    "summary": "OpenAI analysis complete.",
+                                    "breaking_risks": ["Schema field updated"],
+                                    "migration_checklist_markdown": "- [ ] Check OpenAI item",
+                                }
+                            )
+                        },
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAIProvider(secret_key, "gpt-4.1-mini", client=client)
+        out = await provider.generate("system", {"target": "x"}, timeout=5.0)
+
+    assert out.risk_level == "Medium"
+    assert captured["headers"].get("authorization") == f"Bearer {secret_key}"
+    assert captured["body"]["model"] == "gpt-4.1-mini"
+    rf = captured["body"]["response_format"]
+    assert rf["type"] == "json_schema"
+    assert rf["json_schema"]["strict"] is True
+    assert rf["json_schema"]["schema"]["additionalProperties"] is False
+
+    def err_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": f"Invalid key {secret_key}"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as client:
+        provider = OpenAIProvider(secret_key, "gpt-4.1-mini", client=client)
+        with pytest.raises(AIProviderError) as exc_info:
+            await provider.generate("system", {"target": "x"}, timeout=5.0)
+    assert exc_info.value.status_code == 401
+    assert secret_key not in exc_info.value.reason
+
+
+def test_build_provider_chain_rejects_malicious_spec_model() -> None:
+    settings = Settings(_env_file=None, GEMINI_API_KEY="AIzaSyFakeKey", AI_PROVIDER="gemini")
+    chain = build_provider_chain(settings, {"model": "../../v1/other?x=1"})
+    assert len(chain) == 1
+    assert chain[0].model == "gemini-2.5-flash"
+
+    chain_none = build_provider_chain(settings, {"model": None})
+    assert len(chain_none) == 1
+    assert chain_none[0].model == "gemini-2.5-flash"
+
+
+@pytest.mark.asyncio
+async def test_impact_brief_endpoint_failover_empty_risks_and_atomic_fallback(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _repo_id, node_id = await _seed_billing_invoice_node(admin_client, fixture_git_repos)
+
+    gemini_key = "AIzaSyEndpointSecretKey111"
+    openai_key = "sk-endpoint-openai-secret-222"
+    monkeypatch.setenv("GEMINI_API_KEY", gemini_key)
+    monkeypatch.setenv("OPENAI_API_KEY", openai_key)
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
+    get_settings.cache_clear()
+
+    # 1. Gemini 429 fails over cleanly to OpenAI; empty breaking_risks=[] is preserved (not overwritten!)
+    def failover_handler(request: httpx.Request) -> httpx.Response:
+        if "generativelanguage.googleapis.com" in str(request.url):
+            return httpx.Response(429, json={"error": "quota exceeded"})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "risk_level": "Low",
+                                    "summary": "OpenAI failover summary.",
+                                    "breaking_risks": [],
+                                    "migration_checklist_markdown": "- [ ] OpenAI failover checklist",
+                                }
+                            )
+                        },
+                    }
+                ]
+            },
+        )
+
+    caplog.set_level(logging.WARNING)
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(failover_handler))
+    set_ai_http_client(mock_client)
+    try:
+        resp = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["source_mode"] == "llm"
+        assert body["risk_level"] == "Low"
+        assert body["summary"] == "OpenAI failover summary."
+        assert body["breaking_risks"] == []
+        assert body["migration_checklist_markdown"] == "- [ ] OpenAI failover checklist"
+        assert "LLM impact brief generation failed" in caplog.text
+        assert gemini_key not in caplog.text
+        assert openai_key not in caplog.text
+    finally:
+        set_ai_http_client(None)
+        await mock_client.aclose()
+
+    # 2. Malformed JSON, wrong field types, invalid risk_level, and Gemini safety block
+    #    must NEVER 500 and must fall back atomically to source_mode="heuristic".
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    get_settings.cache_clear()
+
+    bad_responses = [
+        {"candidates": [{"content": {"parts": [{"text": "{not-valid-json"}]}}]},
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {
+                                        "risk_level": "High",
+                                        "summary": "Valid summary",
+                                        "breaking_risks": "wrong-type-string",
+                                        "migration_checklist_markdown": "- [ ] Step 1",
+                                    }
+                                )
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {
+                                        "risk_level": "Catastrophic",
+                                        "summary": "Valid summary",
+                                        "breaking_risks": [],
+                                        "migration_checklist_markdown": "- [ ] Step 1",
+                                    }
+                                )
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {"candidates": [], "promptFeedback": {"blockReason": "SAFETY"}},
+    ]
+
+    for bad_payload in bad_responses:
+        mock_bad = httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _req, p=bad_payload: httpx.Response(200, json=p)
+            )
+        )
+        set_ai_http_client(mock_bad)
+        try:
+            resp = await admin_client.post(
+                "/api/v1/ai/impact-brief",
+                json={"node_id": node_id, "direction": "both", "depth": 3},
+            )
+            assert resp.status_code == 200, resp.text
+            data = resp.json()
+            assert data["source_mode"] == "heuristic"
+            assert "Migration Checklist" in data["migration_checklist_markdown"]
+            assert "Valid summary" not in data["summary"]
+        finally:
+            set_ai_http_client(None)
+            await mock_bad.aclose()
+
+
+@pytest.mark.asyncio
+async def test_spec_loader_warns_on_missing_spec_or_bad_model_and_still_serves(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _repo_id, node_id = await _seed_billing_invoice_node(admin_client, fixture_git_repos)
+
+    missing_dir = tmp_path / "no_such_antigravity"
+    missing_dir.mkdir()
+    monkeypatch.setenv("ANTIGRAVITY_DIR", str(missing_dir))
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyFallbackTestKey")
+    get_settings.cache_clear()
+    clear_spec_cache()
+
+    called_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called_urls.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "risk_level": "Medium",
+                                            "summary": "Fallback spec prompt worked.",
+                                            "breaking_risks": ["Risk 1"],
+                                            "migration_checklist_markdown": "- [ ] Item",
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    caplog.set_level(logging.WARNING)
+    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    set_ai_http_client(mock_client)
+    try:
+        resp = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 3},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["source_mode"] == "llm"
+        assert "Impact analyst spec not found" in caplog.text
+        assert any("gemini-2.5-flash:generateContent" in u for u in called_urls)
+    finally:
+        set_ai_http_client(None)
+        await mock_client.aclose()
 

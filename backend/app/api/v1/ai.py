@@ -25,4 +25,4 @@ async def impact_brief_endpoint(
     )
     if data is None:
         raise HTTPException(status_code=404, detail="Target symbol node not found")
-    return ImpactBriefResponse(**data)
+    return data
