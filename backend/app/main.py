@@ -13,6 +13,8 @@ from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, async_engine
 from app.core.security import hash_password, normalize_email
 from app.models.auth import User
+from app.services.ai.guardrails import close_ai_redis_client
+from app.services.ai.providers import close_ai_http_client
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -60,7 +62,11 @@ async def lifespan(_app: FastAPI):
         await _bootstrap_initial_admin()
     except Exception as exc:
         logger.warning("Skipped bootstrap admin check on startup: %s", exc)
-    yield
+    try:
+        yield
+    finally:
+        await close_ai_http_client()
+        await close_ai_redis_client()
 
 
 app = FastAPI(

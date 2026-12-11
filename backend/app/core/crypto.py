@@ -15,6 +15,8 @@ ENC_PREFIX = "enc:v1:"
 _REDACTED_MARKER = "***REDACTED***"
 _URL_USERINFO_RE = re.compile(r"(https?://)([^/\s@]+)@")
 _AUTH_HEADER_RE = re.compile(r"(?i)(Authorization:\s*(?:Basic|Bearer)\s+)\S+")
+_API_KEY_HEADER_RE = re.compile(r"(?i)((?:x-goog-api-key|x-api-key)\s*:\s*)\S+")
+_QUERY_KEY_RE = re.compile(r"(?i)([?&](?:key|api_key|token)=)[^&\s'\"]+")
 
 
 def _get_fernet() -> Fernet:
@@ -93,4 +95,6 @@ def redact_secret_text(text: str, secrets: Iterable[str | None] = ()) -> str:
 
     scrubbed = _URL_USERINFO_RE.sub(rf"\1{_REDACTED_MARKER}@", scrubbed)
     scrubbed = _AUTH_HEADER_RE.sub(rf"\1{_REDACTED_MARKER}", scrubbed)
+    scrubbed = _API_KEY_HEADER_RE.sub(rf"\1{_REDACTED_MARKER}", scrubbed)
+    scrubbed = _QUERY_KEY_RE.sub(rf"\1{_REDACTED_MARKER}", scrubbed)
     return scrubbed

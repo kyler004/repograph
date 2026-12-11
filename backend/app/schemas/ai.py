@@ -1,10 +1,16 @@
+from typing import Any, Literal
 from uuid import UUID
-from pydantic import BaseModel, Field
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+RiskLevel = Literal["Low", "Medium", "High", "Critical"]
+SourceMode = Literal["llm", "heuristic"]
+BlastDirection = Literal["upstream", "downstream", "both"]
 
 
 class ImpactBriefRequest(BaseModel):
     node_id: UUID
-    direction: str = Field(default="both", pattern="^(upstream|downstream|both)$")
+    direction: BlastDirection = "both"
     depth: int = Field(default=3, ge=1, le=6)
     change_description: str | None = Field(default=None, max_length=1000)
 
@@ -19,11 +25,34 @@ class ImpactedRepoSummary(BaseModel):
 class ImpactBriefResponse(BaseModel):
     node_id: UUID
     qualified_name: str
-    risk_level: str  # Low | Medium | High | Critical
-    source_mode: str  # llm | heuristic
+    risk_level: RiskLevel
+    source_mode: SourceMode
     summary: str
     impacted_repositories: list[ImpactedRepoSummary]
     breaking_risks: list[str]
     migration_checklist_markdown: str
     total_impacted_nodes: int
     cross_repo_edges: int
+
+
+class LLMImpactBriefOutput(BaseModel):
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
+
+    risk_level: RiskLevel
+    summary: str = Field(min_length=1, max_length=4000)
+    breaking_risks: list[str] = Field(default_factory=list, max_length=50)
+    migration_checklist_markdown: str = Field(min_length=1, max_length=16000)
+
+    @field_validator("breaking_risks", mode="before")
+    @classmethod
+    def _validate_breaking_risks(cls, value: Any) -> list[str]:
+        if not isinstance(value, list):
+            raise ValueError("breaking_risks must be a list of strings")
+        cleaned: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError("Each breaking_risks item must be a string")
+            stripped = item.strip()
+            if stripped:
+                cleaned.append(stripped)
+        return cleaned

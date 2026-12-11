@@ -1,179 +1,96 @@
 from __future__ import annotations
 
-import json
+import hashlib
 import logging
-from collections import defaultdict
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-import httpx
 import yaml
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.models.repository import Repository
+from app.schemas.ai import BlastDirection, ImpactBriefResponse
+from app.services.ai.guardrails import (
+    AIConcurrencyLimitError,
+    acquire_llm_slot,
+    build_brief_cache_key,
+    get_cached_brief,
+    set_cached_brief,
+)
+from app.services.ai.heuristic import build_heuristic_brief, compute_subgraph_stats
+from app.services.ai.providers import AIProviderError, build_provider_chain
 from app.services.graph_service import get_blast_radius
 
 logger = logging.getLogger(__name__)
 
+_LLM_SLOT_WAIT_TIMEOUT = 2.0
 
-def _load_impact_analyst_spec() -> tuple[dict[str, Any], str]:
-    settings = get_settings()
-    spec_path = settings.resolve_antigravity_dir() / "subagents" / "impact-analyst.md"
+
+@dataclass(frozen=True)
+class ImpactBriefContext:
+    node_id: UUID
+    direction: BlastDirection
+    depth: int
+    target: dict[str, Any]
+    subgraph: dict[str, Any]
+    repo_fingerprint: list[tuple[str, str | None, str | None]]
+
+
+@lru_cache(maxsize=4)
+def _load_spec_cached(spec_path_str: str) -> tuple[dict[str, Any], str, str]:
+    spec_path = Path(spec_path_str)
     if not spec_path.is_file():
-        return {"model": "gemini-2.5-flash"}, "Evaluate cross-repo blast radius."
+        logger.warning(
+            "Impact analyst spec not found at %s; using minimal fallback prompt",
+            spec_path,
+        )
+        fallback_instructions = "Evaluate cross-repo blast radius."
+        spec_hash = hashlib.sha256(fallback_instructions.encode("utf-8")).hexdigest()[:16]
+        return {"model": "gemini-2.5-flash"}, fallback_instructions, spec_hash
+
     raw = spec_path.read_text(encoding="utf-8", errors="replace")
+    spec_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
     if raw.startswith("---"):
         parts = raw.split("---", 2)
         if len(parts) == 3:
-            meta = yaml.safe_load(parts[1]) or {}
-            return meta, parts[2].strip()
-    return {}, raw
+            try:
+                parsed_meta = yaml.safe_load(parts[1])
+            except yaml.YAMLError as exc:
+                logger.warning("Malformed YAML frontmatter in %s: %s", spec_path, exc)
+                return {}, parts[2].strip(), spec_hash
+            if parsed_meta is None:
+                return {}, parts[2].strip(), spec_hash
+            if not isinstance(parsed_meta, dict):
+                logger.warning(
+                    "Non-mapping YAML frontmatter in %s; ignoring metadata",
+                    spec_path,
+                )
+                return {}, parts[2].strip(), spec_hash
+            return parsed_meta, parts[2].strip(), spec_hash
+    return {}, raw, spec_hash
 
 
-def _build_heuristic_brief(
+def _load_impact_analyst_spec() -> tuple[dict[str, Any], str, str]:
+    settings = get_settings()
+    spec_path = settings.resolve_antigravity_dir() / "subagents" / "impact-analyst.md"
+    return _load_spec_cached(str(spec_path.resolve()))
+
+
+def clear_spec_cache() -> None:
+    _load_spec_cached.cache_clear()
+
+
+def _build_llm_prompts(
     target: dict[str, Any],
     subgraph: dict[str, Any],
+    instructions: str,
     change_description: str | None,
-) -> dict[str, Any]:
-    nodes = subgraph["nodes"]
-    edges = subgraph["edges"]
-    metrics = subgraph["metrics"]
-    target_id = str(target["id"])
-
-    by_repo_nodes: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    by_repo_files: dict[str, set[str]] = defaultdict(set)
-    direct_callers_by_repo: dict[str, int] = defaultdict(int)
-
-    node_by_id = {str(n["id"]): n for n in nodes}
-    for n in nodes:
-        if str(n["id"]) == target_id:
-            continue
-        rname = n["repo_name"]
-        by_repo_nodes[rname].append(n)
-        by_repo_files[rname].add(n["file_path"])
-        if n["depth"] == 1:
-            direct_callers_by_repo[rname] += 1
-
-    impacted_repos = []
-    for rname in sorted(by_repo_nodes.keys()):
-        impacted_repos.append(
-            {
-                "repo_name": rname,
-                "affected_nodes": len(by_repo_nodes[rname]),
-                "affected_files": len(by_repo_files[rname]),
-                "direct_callers": direct_callers_by_repo[rname],
-            }
-        )
-
-    total_other = max(0, len(nodes) - 1)
-    cross_edges = metrics["cross_repo_edges"]
-    external_repos = [r for r in metrics["impacted_repos"] if r != target["repo_name"]]
-    hop1_count = sum(1 for n in nodes if n["depth"] == 1)
-
-    # Risk scoring matching .antigravity/subagents/impact-analyst.md rubric
-    if (
-        (target["node_type"] == "api_endpoint" and cross_edges >= 2)
-        or (len(external_repos) >= 1 and total_other >= 10)
-        or (cross_edges >= 2 and len(external_repos) >= 1)
-        or total_other >= 15
-    ):
-        risk_level = "Critical"
-    elif cross_edges >= 1 or len(external_repos) >= 1 or hop1_count >= 8:
-        risk_level = "High"
-    elif total_other >= 3 or len({n["file_path"] for n in nodes}) >= 2:
-        risk_level = "Medium"
-    else:
-        risk_level = "Low"
-
-    cross_bridges = [e for e in edges if e["is_cross_repo"]]
-    breaking_risks: list[str] = []
-    if cross_bridges:
-        for ce in cross_bridges[:5]:
-            s = node_by_id.get(str(ce["source_node_id"]))
-            t = node_by_id.get(str(ce["target_node_id"]))
-            route = (ce.get("metadata") or {}).get("server_route") or (t or {}).get("normalized_route") or "API contract"
-            if s and t:
-                breaking_risks.append(
-                    f"Cross-repo contract break on `{route}`: `{s['repo_name']}` (`{s['file_path']}:{ce.get('call_site_line') or s['start_line']}`) depends on `{t['repo_name']}` (`{t['name']}`)."
-                )
-    if target["node_type"] == "api_endpoint":
-        breaking_risks.append(
-            f"HTTP contract signature or response schema changes to `{target.get('normalized_route') or target['name']}` require synchronized client updates."
-        )
-    if hop1_count > 0:
-        breaking_risks.append(
-            f"{hop1_count} direct neighbor symbol(s) at hop 1 rely directly on `{target['name']}`'s signature or return type."
-        )
-    if not breaking_risks:
-        breaking_risks.append(
-            f"No external cross-repo callers detected for `{target['name']}`; verify local unit tests in `{target['repo_name']}`."
-        )
-
-    intent_clause = f" Intent: {change_description.strip()}." if change_description else ""
-    summary = (
-        f"Modifying `{target['qualified_name']}` ({target['node_type']}) impacts "
-        f"{total_other} symbol(s) across {len(metrics['impacted_repos'])} repository/ies "
-        f"with {cross_edges} cross-repository API contract link(s).{intent_clause}"
-    )
-
-    checklist_lines = [
-        f"### Migration Checklist for `{target['name']}` ({risk_level} Risk)",
-        "",
-        f"- [ ] **Origin Symbol:** Review `{target['repo_name']}` `{target['file_path']}:{target['start_line']}-{target['end_line']}` (`{target['name']}`).",
-    ]
-    for ce in cross_bridges[:5]:
-        s = node_by_id.get(str(ce["source_node_id"]))
-        if s:
-            checklist_lines.append(
-                f"- [ ] **Cross-Repo Consumer ({s['repo_name']}):** Update client call `{s['name']}` in `{s['file_path']}` (line {ce.get('call_site_line') or s['start_line']})."
-            )
-    for n in sorted((x for x in nodes if str(x["id"]) != target_id), key=lambda x: (x["depth"], x["repo_name"]))[:8]:
-        checklist_lines.append(
-            f"- [ ] **Hop {n['depth']} ({n['repo_name']}):** Verify `{n['name']}` in `{n['file_path']}:{n['start_line']}`."
-        )
-    checklist_lines.append(
-        f"- [ ] **Verification:** Run contract & integration tests across {', '.join(metrics['impacted_repos'])}."
-    )
-
-    return {
-        "node_id": target["id"],
-        "qualified_name": target["qualified_name"],
-        "risk_level": risk_level,
-        "source_mode": "heuristic",
-        "summary": summary,
-        "impacted_repositories": impacted_repos,
-        "breaking_risks": breaking_risks,
-        "migration_checklist_markdown": "\n".join(checklist_lines),
-        "total_impacted_nodes": total_other,
-        "cross_repo_edges": cross_edges,
-    }
-
-
-async def generate_impact_brief(
-    session: AsyncSession,
-    node_id: UUID,
-    direction: str = "both",
-    depth: int = 3,
-    change_description: str | None = None,
-) -> dict[str, Any] | None:
-    subgraph = await get_blast_radius(
-        session=session,
-        node_id=node_id,
-        direction=direction,
-        depth=depth,
-        max_nodes=150,
-    )
-    if subgraph is None:
-        return None
-
-    target = next((n for n in subgraph["nodes"] if n["id"] == node_id), subgraph["nodes"][0])
-    heuristic = _build_heuristic_brief(target, subgraph, change_description)
-
-    settings = get_settings()
-    if not settings.GEMINI_API_KEY and not settings.OPENAI_API_KEY:
-        return heuristic
-
-    meta, instructions = _load_impact_analyst_spec()
+) -> tuple[str, dict[str, Any]]:
     compact_nodes = [
         {
             "repo": n["repo_name"],
@@ -197,63 +114,156 @@ async def generate_impact_brief(
         "metrics": subgraph["metrics"],
         "subgraph_nodes": compact_nodes,
     }
-
     system_prompt = (
         f"{instructions}\n\n"
         "Respond ONLY with valid JSON matching keys: "
         "risk_level (Low|Medium|High|Critical), summary (string), "
         "breaking_risks (list of strings), migration_checklist_markdown (string)."
     )
+    return system_prompt, prompt_payload
+
+
+async def load_impact_brief_context(
+    session: AsyncSession,
+    node_id: UUID,
+    direction: BlastDirection = "both",
+    depth: int = 3,
+) -> ImpactBriefContext | None:
+    subgraph = await get_blast_radius(
+        session=session,
+        node_id=node_id,
+        direction=direction,
+        depth=depth,
+        max_nodes=150,
+    )
+    if subgraph is None:
+        return None
+
+    target = next((n for n in subgraph["nodes"] if n["id"] == node_id), subgraph["nodes"][0])
+    repo_ids = sorted({n["repo_id"] for n in subgraph["nodes"]}, key=str)
+    repo_fingerprint: list[tuple[str, str | None, str | None]] = []
+    if repo_ids:
+        repo_rows = (
+            await session.execute(
+                select(
+                    Repository.id,
+                    Repository.last_indexed_commit,
+                    Repository.updated_at,
+                ).where(Repository.id.in_(repo_ids))
+            )
+        ).all()
+        repo_fingerprint = sorted(
+            [
+                (
+                    str(r_id),
+                    commit_sha,
+                    updated_at.isoformat() if updated_at is not None else None,
+                )
+                for r_id, commit_sha, updated_at in repo_rows
+            ],
+            key=lambda item: item[0],
+        )
+
+    return ImpactBriefContext(
+        node_id=node_id,
+        direction=direction,
+        depth=depth,
+        target=target,
+        subgraph=subgraph,
+        repo_fingerprint=repo_fingerprint,
+    )
+
+
+async def generate_impact_brief_from_context(
+    context: ImpactBriefContext,
+    change_description: str | None = None,
+) -> ImpactBriefResponse:
+    target = context.target
+    subgraph = context.subgraph
+    stats = compute_subgraph_stats(target, subgraph, context.direction)
+
+    settings = get_settings()
+    spec_meta, instructions, spec_hash = _load_impact_analyst_spec()
+    providers = build_provider_chain(settings, spec_meta)
+    if not providers:
+        return build_heuristic_brief(target, subgraph, stats, change_description)
+
+    cache_key = build_brief_cache_key(
+        node_id=context.node_id,
+        direction=context.direction,
+        depth=context.depth,
+        change_description=change_description,
+        repo_fingerprint=context.repo_fingerprint,
+        provider_targets=[(p.name, p.model) for p in providers],
+        spec_hash=spec_hash,
+    )
+    cached = await get_cached_brief(cache_key)
+    if cached is not None:
+        return cached
+
+    system_prompt, prompt_payload = _build_llm_prompts(
+        target=target,
+        subgraph=subgraph,
+        instructions=instructions,
+        change_description=change_description,
+    )
 
     try:
-        llm_data: dict[str, Any] | None = None
-        if settings.GEMINI_API_KEY:
-            model_name = meta.get("model", "gemini-2.5-flash")
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    url,
-                    params={"key": settings.GEMINI_API_KEY},
-                    json={
-                        "system_instruction": {"parts": [{"text": system_prompt}]},
-                        "contents": [{"parts": [{"text": json.dumps(prompt_payload)}]}],
-                        "generationConfig": {"responseMimeType": "application/json"},
-                    },
-                )
-                resp.raise_for_status()
-                text_out = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                llm_data = json.loads(text_out)
-        elif settings.OPENAI_API_KEY:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
-                    json={
-                        "model": "gpt-4o-mini",
-                        "response_format": {"type": "json_object"},
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": json.dumps(prompt_payload)},
-                        ],
-                    },
-                )
-                resp.raise_for_status()
-                text_out = resp.json()["choices"][0]["message"]["content"]
-                llm_data = json.loads(text_out)
+        async with acquire_llm_slot(wait_timeout=_LLM_SLOT_WAIT_TIMEOUT):
+            for provider in providers:
+                try:
+                    llm_output = await provider.generate(
+                        system_prompt,
+                        prompt_payload,
+                        timeout=settings.AI_TIMEOUT_SECONDS,
+                    )
+                    response = ImpactBriefResponse(
+                        node_id=target["id"],
+                        qualified_name=target["qualified_name"],
+                        risk_level=llm_output.risk_level,
+                        source_mode="llm",
+                        summary=llm_output.summary,
+                        impacted_repositories=stats.impacted_repositories,
+                        breaking_risks=llm_output.breaking_risks,
+                        migration_checklist_markdown=llm_output.migration_checklist_markdown,
+                        total_impacted_nodes=stats.total_impacted_nodes,
+                        cross_repo_edges=stats.cross_repo_edges,
+                    )
+                    await set_cached_brief(cache_key, response)
+                    return response
+                except AIProviderError as exc:
+                    logger.warning(
+                        "LLM impact brief generation failed (provider=%s, model=%s, status=%s): %s",
+                        exc.provider,
+                        exc.model,
+                        exc.status_code,
+                        exc.reason,
+                    )
+    except AIConcurrencyLimitError:
+        logger.warning(
+            "AI LLM concurrency cap reached (max=%s); falling back to heuristic brief",
+            settings.AI_MAX_CONCURRENT_REQUESTS,
+        )
 
-        if llm_data and llm_data.get("risk_level") in ("Low", "Medium", "High", "Critical"):
-            return {
-                **heuristic,
-                "risk_level": llm_data["risk_level"],
-                "source_mode": "llm",
-                "summary": llm_data.get("summary") or heuristic["summary"],
-                "breaking_risks": llm_data.get("breaking_risks") or heuristic["breaking_risks"],
-                "migration_checklist_markdown": (
-                    llm_data.get("migration_checklist_markdown")
-                    or heuristic["migration_checklist_markdown"]
-                ),
-            }
-    except Exception as exc:
-        logger.warning("LLM impact brief generation failed; using heuristic fallback: %s", exc)
+    return build_heuristic_brief(target, subgraph, stats, change_description)
 
-    return heuristic
+
+async def generate_impact_brief(
+    session: AsyncSession,
+    node_id: UUID,
+    direction: BlastDirection = "both",
+    depth: int = 3,
+    change_description: str | None = None,
+) -> ImpactBriefResponse | None:
+    context = await load_impact_brief_context(
+        session=session,
+        node_id=node_id,
+        direction=direction,
+        depth=depth,
+    )
+    if context is None:
+        return None
+    return await generate_impact_brief_from_context(
+        context=context,
+        change_description=change_description,
+    )
