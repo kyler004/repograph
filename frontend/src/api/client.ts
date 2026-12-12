@@ -10,9 +10,11 @@ import type {
   CyclesResponse,
   GraphSubgraphResponse,
   ImpactBriefResponse,
+  IndexRunItem,
   OrphansResponse,
   RepoCreatePayload,
   RepoItem,
+  RepoUpdatePayload,
   SymbolSearchItem,
   SymbolSourceResponse,
   UserCreatePayload,
@@ -212,6 +214,14 @@ export const apiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  updateRepo: (repoId: string, payload: RepoUpdatePayload) =>
+    request<RepoItem>(`/repos/${repoId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  listRepoRuns: (repoId: string) => request<IndexRunItem[]>(`/repos/${repoId}/runs`),
 
   reindexRepo: (repoId: string, forceFull = false) =>
     request(`/repos/${repoId}/reindex`, {

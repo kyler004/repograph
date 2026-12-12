@@ -4,6 +4,7 @@ import { apiClient } from './api/client';
 import { AddRepoModal } from './components/AddRepoModal';
 import { GraphCanvas } from './components/GraphCanvas';
 import { InspectorDrawer } from './components/InspectorDrawer';
+import { RepoDetailsModal } from './components/RepoDetailsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { SymbolSearchModal } from './components/SymbolSearchModal';
@@ -50,6 +51,7 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [addRepoOpen, setAddRepoOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeRepoDetailsId, setActiveRepoDetailsId] = useState<string | null>(null);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
@@ -182,10 +184,13 @@ export function App() {
     }
   };
 
+  const activeRepoDetails = repos.find((r) => r.id === activeRepoDetailsId) ?? null;
+
   const handleDeleteRepo = async (repoId: string) => {
     try {
       await apiClient.deleteRepo(repoId);
       if (selectedRepoFilter === repoId) setSelectedRepoFilter(null);
+      if (activeRepoDetailsId === repoId) setActiveRepoDetailsId(null);
       setFocusedNodeId(null);
       setSelectedNodeId(null);
       await loadMetadata();
@@ -231,6 +236,7 @@ export function App() {
           selectedNodeId={selectedNodeId}
           onReindexRepo={handleReindexRepo}
           onDeleteRepo={handleDeleteRepo}
+          onSelectRepoDetails={(repo) => setActiveRepoDetailsId(repo.id)}
           onSelectNodeId={handleFocusNode}
         />
 
@@ -283,6 +289,17 @@ export function App() {
           }}
         />
       )}
+
+      <RepoDetailsModal
+        open={activeRepoDetails !== null}
+        repo={activeRepoDetails}
+        isAdmin={isAdmin}
+        onClose={() => setActiveRepoDetailsId(null)}
+        onRepoUpdated={() => {
+          loadMetadata();
+          loadGraph();
+        }}
+      />
 
       <SettingsModal
         open={settingsOpen}
