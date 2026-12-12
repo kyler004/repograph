@@ -12,13 +12,14 @@ from app.core.deps import AuthPrincipal, require_admin, require_user
 from app.core.git_url import canonicalize_git_url, validate_git_url_network
 from app.indexer.tasks import index_repository_task  # noqa: F401
 from app.models.repository import IndexRun, Repository
-from app.schemas.repo import IndexRunOut, ReindexRequest, RepoCreate, RepoOut
+from app.schemas.repo import IndexRunOut, ReindexRequest, RepoCreate, RepoOut, RepoUpdate
 from app.services.repo_service import (
     build_repo_out,
     delete_repository_and_workspace,
     enqueue_index_run,
     get_repository_out,
     list_repositories_with_counts,
+    update_repository,
 )
 
 router = APIRouter()
@@ -118,6 +119,25 @@ async def list_repository_runs(
         ).all()
     )
     return [IndexRunOut.model_validate(r) for r in runs]
+
+
+@router.patch("/{repo_id}", response_model=RepoOut)
+async def patch_repository(
+    repo_id: UUID,
+    payload: RepoUpdate,
+    _principal: AuthPrincipal = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> RepoOut:
+    repo = await session.get(Repository, repo_id)
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+
+    return await update_repository(
+        session,
+        repo,
+        payload,
+        dispatch_fn=index_repository_task.delay,
+    )
 
 
 @router.post("/{repo_id}/reindex", response_model=IndexRunOut, status_code=status.HTTP_202_ACCEPTED)

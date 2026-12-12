@@ -4,14 +4,17 @@ from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
+from fastapi import HTTPException, status
 from sqlalchemy import Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.crypto import encrypt_secret
+from app.core.git_url import canonicalize_git_url, validate_git_url_network
 from app.indexer.git_sync import GitWorkspaceManager
 from app.indexer.tasks import index_repository_task
 from app.models.graph import GraphEdge, GraphNode
 from app.models.repository import IndexRun, Repository
-from app.schemas.repo import RepoOut
+from app.schemas.repo import RepoOut, RepoUpdate
 
 
 def build_repo_out(
@@ -142,3 +145,115 @@ async def delete_repository_and_workspace(
     await session.delete(repo)
     await session.commit()
     GitWorkspaceManager().delete_workspace(repo_id)
+
+
+async def update_repository(
+    session: AsyncSession,
+    repo: Repository,
+    payload: RepoUpdate,
+    *,
+    dispatch_fn: Callable[[str, str, bool], Any] | None = None,
+) -> RepoOut:
+    if payload.clear_auth_token and payload.auth_token is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Cannot both set auth_token and clear_auth_token.",
+        )
+    if payload.clear_webhook_secret and payload.webhook_secret is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Cannot both set webhook_secret and clear_webhook_secret.",
+        )
+
+    if payload.name is not None and payload.name != repo.name:
+        name_conflict = await session.scalar(
+            select(Repository).where(
+                Repository.name == payload.name,
+                Repository.id != repo.id,
+            )
+        )
+        if name_conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Repository '{payload.name}' is already registered.",
+            )
+
+    source_changed = False
+    if payload.git_url is not None:
+        try:
+            validate_git_url_network(payload.git_url)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+
+        cleaned_url = payload.git_url.strip()
+        new_canonical = canonicalize_git_url(cleaned_url)
+        url_conflict = await session.scalar(
+            select(Repository).where(
+                Repository.canonical_git_url == new_canonical,
+                Repository.id != repo.id,
+            )
+        )
+        if url_conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Repository URL '{cleaned_url}' is already registered under "
+                    f"'{url_conflict.name}'."
+                ),
+            )
+
+        if cleaned_url != repo.git_url or new_canonical != repo.canonical_git_url:
+            repo.git_url = cleaned_url
+            repo.canonical_git_url = new_canonical
+            source_changed = True
+
+    if payload.default_branch is not None and payload.default_branch != repo.default_branch:
+        repo.default_branch = payload.default_branch
+        source_changed = True
+
+    if payload.name is not None:
+        repo.name = payload.name
+
+    if payload.clear_auth_token:
+        repo.auth_token = None
+    elif payload.auth_token is not None:
+        repo.auth_token = encrypt_secret(payload.auth_token)
+
+    if payload.clear_webhook_secret:
+        repo.webhook_secret = None
+    elif payload.webhook_secret is not None:
+        repo.webhook_secret = encrypt_secret(payload.webhook_secret)
+
+    if source_changed:
+        repo.last_indexed_commit = None
+        repo.last_error = None
+        repo.status = "pending"
+
+    repo_id_val = repo.id
+    await session.commit()
+
+    if source_changed:
+        GitWorkspaceManager().delete_workspace(repo_id_val)
+
+    if payload.reindex:
+        repo_ref = await session.get(Repository, repo_id_val)
+        if repo_ref is not None:
+            await enqueue_index_run(
+                session,
+                repo_ref,
+                trigger="manual",
+                force_full=source_changed,
+                mark_indexing=True,
+                refresh_after_dispatch=True,
+                dispatch_fn=dispatch_fn,
+            )
+
+    updated_out = await get_repository_out(session, repo_id_val)
+    if updated_out is not None:
+        return updated_out
+    repo_fallback = await session.get(Repository, repo_id_val)
+    return build_repo_out(repo_fallback or repo)
+

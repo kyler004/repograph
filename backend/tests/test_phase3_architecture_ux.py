@@ -265,3 +265,201 @@ async def test_register_repository_rejects_invalid_branch_name(
         )
         assert resp.status_code == 422, f"Expected 422 for {bad_branch}, got {resp.status_code}"
 
+
+@pytest.mark.asyncio
+async def test_patch_repository_rbac_credential_rotation_clearing_and_webhook_effect(
+    admin_client: AsyncClient,
+    viewer_client: AsyncClient,
+    anon_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    async_session: AsyncSession,
+) -> None:
+    import hashlib
+    import hmac
+    import json
+
+    reg_resp = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "billing-api",
+            "git_url": fixture_git_repos["billing_api"].as_uri(),
+            "default_branch": "main",
+        },
+    )
+    assert reg_resp.status_code == 201, reg_resp.text
+    repo_id = reg_resp.json()["id"]
+    assert reg_resp.json()["has_auth_token"] is False
+    assert reg_resp.json()["has_webhook_secret"] is False
+
+    # RBAC and 404 checks
+    assert (
+        await anon_client.patch(f"/api/v1/repos/{repo_id}", json={"name": "anon-fail"})
+    ).status_code == 401
+    assert (
+        await viewer_client.patch(f"/api/v1/repos/{repo_id}", json={"name": "viewer-fail"})
+    ).status_code == 403
+    assert (
+        await admin_client.patch(f"/api/v1/repos/{uuid4()}", json={"name": "missing"})
+    ).status_code == 404
+
+    # Mutually exclusive flags rejected with 422
+    conflict_flag = await admin_client.patch(
+        f"/api/v1/repos/{repo_id}",
+        json={"auth_token": "tok", "clear_auth_token": True},
+    )
+    assert conflict_flag.status_code == 422
+
+    # Rotate secrets -> encrypted at rest + exposed via has_* booleans + active webhook HMAC
+    rot_resp = await admin_client.patch(
+        f"/api/v1/repos/{repo_id}",
+        json={
+            "auth_token": "ghp_rotated_token_999",
+            "webhook_secret": "wh_rotated_secret_999",
+        },
+    )
+    assert rot_resp.status_code == 200, rot_resp.text
+    rot_data = rot_resp.json()
+    assert rot_data["has_auth_token"] is True
+    assert rot_data["has_webhook_secret"] is True
+    assert "auth_token" not in rot_data
+    assert "webhook_secret" not in rot_data
+
+    async_session.expire_all()
+    repo_row = await async_session.get(Repository, repo_id)
+    assert repo_row is not None
+    assert repo_row.auth_token is not None and repo_row.auth_token.startswith("enc:v1:")
+    assert repo_row.webhook_secret is not None and repo_row.webhook_secret.startswith("enc:v1:")
+
+    wh_body = json.dumps(
+        {
+            "ref": "refs/heads/main",
+            "repository": {"clone_url": fixture_git_repos["billing_api"].as_uri()},
+        }
+    ).encode("utf-8")
+    good_sig = "sha256=" + hmac.new(b"wh_rotated_secret_999", wh_body, hashlib.sha256).hexdigest()
+    bad_sig = "sha256=" + hmac.new(b"old_wrong_secret", wh_body, hashlib.sha256).hexdigest()
+
+    assert (
+        await anon_client.post(
+            "/api/v1/webhooks/github",
+            content=wh_body,
+            headers={"X-GitHub-Event": "push", "X-Hub-Signature-256": bad_sig},
+        )
+    ).status_code == 401
+    assert (
+        await anon_client.post(
+            "/api/v1/webhooks/github",
+            content=wh_body,
+            headers={"X-GitHub-Event": "push", "X-Hub-Signature-256": good_sig},
+        )
+    ).status_code == 202
+
+    # Clear credentials -> DB columns None, booleans False, webhooks disabled (403)
+    clear_resp = await admin_client.patch(
+        f"/api/v1/repos/{repo_id}",
+        json={"clear_auth_token": True, "clear_webhook_secret": True},
+    )
+    assert clear_resp.status_code == 200, clear_resp.text
+    clear_data = clear_resp.json()
+    assert clear_data["has_auth_token"] is False
+    assert clear_data["has_webhook_secret"] is False
+
+    async_session.expire_all()
+    repo_row = await async_session.get(Repository, repo_id)
+    assert repo_row is not None
+    assert repo_row.auth_token is None
+    assert repo_row.webhook_secret is None
+
+    assert (
+        await anon_client.post(
+            "/api/v1/webhooks/github",
+            content=wh_body,
+            headers={"X-GitHub-Event": "push", "X-Hub-Signature-256": good_sig},
+        )
+    ).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_patch_repository_rename_ssrf_conflict_and_source_change_reindex(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+) -> None:
+    import subprocess
+
+    r1 = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "billing-api",
+            "git_url": fixture_git_repos["billing_api"].as_uri(),
+            "default_branch": "main",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+    repo_id = r1.json()["id"]
+    first_commit = r1.json()["last_indexed_commit"]
+    assert first_commit
+
+    r2 = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "web-portal",
+            "git_url": fixture_git_repos["web_portal"].as_uri(),
+            "default_branch": "main",
+        },
+    )
+    assert r2.status_code == 201, r2.text
+
+    # Rename succeeds
+    rename_resp = await admin_client.patch(
+        f"/api/v1/repos/{repo_id}",
+        json={"name": "billing-core"},
+    )
+    assert rename_resp.status_code == 200
+    assert rename_resp.json()["name"] == "billing-core"
+
+    # Conflicting name or canonical git_url returns 409
+    assert (
+        await admin_client.patch(
+            f"/api/v1/repos/{repo_id}",
+            json={"name": "web-portal"},
+        )
+    ).status_code == 409
+    assert (
+        await admin_client.patch(
+            f"/api/v1/repos/{repo_id}",
+            json={"git_url": fixture_git_repos["web_portal"].as_uri()},
+        )
+    ).status_code == 409
+
+    # SSRF / disallowed URL rejected with 422
+    assert (
+        await admin_client.patch(
+            f"/api/v1/repos/{repo_id}",
+            json={"git_url": "http://169.254.169.254/latest/meta-data.git"},
+        )
+    ).status_code == 422
+
+    # Changing default_branch to a new branch with a new commit + reindex=True re-indexes cleanly
+    upstream = fixture_git_repos["billing_api"]
+    subprocess.run(["git", "-C", str(upstream), "checkout", "-b", "release/v2"], check=True)
+    extra_py = upstream / "v2_health.py"
+    extra_py.write_text("def v2_ping() -> str:\n    return 'pong'\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(upstream), "add", "v2_health.py"], check=True)
+    subprocess.run(
+        ["git", "-C", str(upstream), "commit", "-m", "Add v2_ping on release/v2"],
+        check=True,
+        capture_output=True,
+    )
+
+    branch_patch = await admin_client.patch(
+        f"/api/v1/repos/{repo_id}",
+        json={"default_branch": "release/v2", "reindex": True},
+    )
+    assert branch_patch.status_code == 200, branch_patch.text
+    updated = branch_patch.json()
+    assert updated["default_branch"] == "release/v2"
+    assert updated["status"] == "ready"
+    assert updated["last_indexed_commit"] is not None
+    assert updated["last_indexed_commit"] != first_commit
+
+
