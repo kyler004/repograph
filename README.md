@@ -112,12 +112,13 @@ RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini
 | `GET/POST/DELETE` | `/api/v1/api-keys` | Authenticated | List, create (`rg_...`), or revoke personal API keys |
 | `GET/POST/PATCH/DELETE` | `/api/v1/users` | `admin` | Manage workspace users and roles |
 | `POST` | `/api/v1/repos` | `admin` | Register a repository and enqueue indexing |
-| `GET` | `/api/v1/repos` | Authenticated | List repositories with node/edge/endpoint counts |
+| `GET` | `/api/v1/repos` | Authenticated | List repositories with aggregated counts and credential-status flags (`has_auth_token`, `has_webhook_secret`) |
+| `PATCH` | `/api/v1/repos/{repo_id}` | `admin` | Update repository metadata, rotate/clear credentials, and optionally re-index |
 | `GET` | `/api/v1/repos/{repo_id}/runs` | Authenticated | List indexing run history |
 | `POST` | `/api/v1/repos/{repo_id}/reindex` | `admin` | Trigger incremental or full re-index |
 | `DELETE` | `/api/v1/repos/{repo_id}` | `admin` | Remove repository and cascade-delete graph |
 | `GET` | `/api/v1/symbols/search` | Authenticated | Fuzzy `pg_trgm` symbol search |
-| `GET` | `/api/v1/symbols/{node_id}/source` | Authenticated | Disk-backed source snippet & caller/callee metrics |
+| `GET` | `/api/v1/symbols/{node_id}/source` | Authenticated | Disk-backed source snippet, caller/callee metrics, and remote provider deep link (`source_url`) |
 | `GET` | `/api/v1/graph/blast-radius` | Authenticated | N-hop (`1..6`) traversal |
 | `GET` | `/api/v1/graph/shortest-path` | Authenticated | Shortest directed path between symbols |
 | `GET` | `/api/v1/graph/overview` | Authenticated | Multi-repo architecture overview subgraph |
