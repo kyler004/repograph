@@ -5,6 +5,7 @@ import {
   RiArrowRightSLine,
   RiCheckLine,
   RiCodeSSlashLine,
+  RiExternalLinkLine,
   RiFileCopyLine,
   RiFocus3Line,
   RiSparkling2Fill,
@@ -271,8 +272,22 @@ export function InspectorDrawer({
                   </div>
                 )}
 
-                <div className="text-[11px] font-mono tabular-nums text-ink-muted break-all">
-                  {sourceData.file_path}:{sourceData.start_line}-{sourceData.end_line}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-[11px] font-mono tabular-nums text-ink-muted break-all">
+                    {sourceData.file_path}:{sourceData.start_line}-{sourceData.end_line}
+                  </div>
+                  {sourceData.source_url && (
+                    <a
+                      href={sourceData.source_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-cobalt-300 hover:text-cobalt-200 transition-colors"
+                      title="Open source on remote host"
+                    >
+                      <span>Open</span>
+                      <RiExternalLinkLine className="w-3 h-3" />
+                    </a>
+                  )}
                 </div>
               </div>
 

@@ -102,3 +102,4 @@ class SymbolSourceOut(BaseModel):
     callee_count: int
     cross_repo_caller_count: int
     cross_repo_callee_count: int
+    source_url: str | None = None

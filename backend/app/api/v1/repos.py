@@ -1,65 +1,28 @@
 from __future__ import annotations
 
-import shutil
-from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.core.database import get_async_session
 from app.core.deps import AuthPrincipal, require_admin, require_user
 from app.core.git_url import canonicalize_git_url, validate_git_url_network
-from app.indexer.tasks import index_repository_task
-from app.models.graph import GraphEdge, GraphNode
+from app.indexer.tasks import index_repository_task  # noqa: F401
 from app.models.repository import IndexRun, Repository
-from app.schemas.repo import IndexRunOut, ReindexRequest, RepoCreate, RepoOut
+from app.schemas.repo import IndexRunOut, ReindexRequest, RepoCreate, RepoOut, RepoUpdate
+from app.services.repo_service import (
+    build_repo_out,
+    delete_repository_and_workspace,
+    enqueue_index_run,
+    get_repository_out,
+    list_repositories_with_counts,
+    update_repository,
+)
 
 router = APIRouter()
-
-
-async def _build_repo_out(session: AsyncSession, repo: Repository) -> RepoOut:
-    node_count = (
-        await session.scalar(
-            select(func.count(GraphNode.id)).where(GraphNode.repo_id == repo.id)
-        )
-        or 0
-    )
-    endpoint_count = (
-        await session.scalar(
-            select(func.count(GraphNode.id)).where(
-                GraphNode.repo_id == repo.id,
-                GraphNode.node_type == "api_endpoint",
-            )
-        )
-        or 0
-    )
-    repo_node_ids = select(GraphNode.id).where(GraphNode.repo_id == repo.id)
-    edge_count = (
-        await session.scalar(
-            select(func.count(GraphEdge.id)).where(
-                GraphEdge.source_node_id.in_(repo_node_ids)
-            )
-        )
-        or 0
-    )
-    return RepoOut(
-        id=repo.id,
-        name=repo.name,
-        git_url=repo.git_url,
-        default_branch=repo.default_branch,
-        last_indexed_commit=repo.last_indexed_commit,
-        status=repo.status,
-        last_error=repo.last_error,
-        node_count=int(node_count),
-        edge_count=int(edge_count),
-        endpoint_count=int(endpoint_count),
-        created_at=repo.created_at,
-        updated_at=repo.updated_at,
-    )
 
 
 @router.post("", response_model=RepoOut, status_code=status.HTTP_201_CREATED)
@@ -111,18 +74,21 @@ async def register_repository(
     session.add(repo)
     await session.flush()
 
-    run = IndexRun(repo_id=repo.id, trigger="initial", status="queued")
-    session.add(run)
-    await session.commit()
-    await session.refresh(repo)
-
     repo_id_val = repo.id
-    index_repository_task.delay(str(repo_id_val), str(run.id), False)
+    await enqueue_index_run(
+        session,
+        repo,
+        trigger="initial",
+        force_full=False,
+        mark_indexing=False,
+        refresh_after_dispatch=True,
+        dispatch_fn=index_repository_task.delay,
+    )
 
-    # Refresh in case CELERY_TASK_ALWAYS_EAGER executed synchronously
-    session.expire_all()
-    refreshed = await session.get(Repository, repo_id_val)
-    return await _build_repo_out(session, refreshed or repo)
+    repo_out = await get_repository_out(session, repo_id_val)
+    if repo_out is not None:
+        return repo_out
+    return build_repo_out(repo)
 
 
 @router.get("", response_model=list[RepoOut])
@@ -130,13 +96,7 @@ async def list_repositories(
     _principal: AuthPrincipal = Depends(require_user),
     session: AsyncSession = Depends(get_async_session),
 ) -> list[RepoOut]:
-    repos = list(
-        (await session.scalars(select(Repository).order_by(Repository.created_at.asc()))).all()
-    )
-    results: list[RepoOut] = []
-    for repo in repos:
-        results.append(await _build_repo_out(session, repo))
-    return results
+    return await list_repositories_with_counts(session)
 
 
 @router.get("/{repo_id}/runs", response_model=list[IndexRunOut])
@@ -158,23 +118,26 @@ async def list_repository_runs(
             )
         ).all()
     )
-    return [
-        IndexRunOut(
-            id=r.id,
-            repo_id=r.repo_id,
-            trigger=r.trigger,
-            commit_sha=r.commit_sha,
-            status=r.status,
-            files_scanned=r.files_scanned,
-            files_changed=r.files_changed,
-            nodes_upserted=r.nodes_upserted,
-            edges_created=r.edges_created,
-            error_message=r.error_message,
-            started_at=r.started_at,
-            finished_at=r.finished_at,
-        )
-        for r in runs
-    ]
+    return [IndexRunOut.model_validate(r) for r in runs]
+
+
+@router.patch("/{repo_id}", response_model=RepoOut)
+async def patch_repository(
+    repo_id: UUID,
+    payload: RepoUpdate,
+    _principal: AuthPrincipal = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> RepoOut:
+    repo = await session.get(Repository, repo_id)
+    if repo is None:
+        raise HTTPException(status_code=404, detail="Repository not found")
+
+    return await update_repository(
+        session,
+        repo,
+        payload,
+        dispatch_fn=index_repository_task.delay,
+    )
 
 
 @router.post("/{repo_id}/reindex", response_model=IndexRunOut, status_code=status.HTTP_202_ACCEPTED)
@@ -189,31 +152,16 @@ async def trigger_reindex(
         raise HTTPException(status_code=404, detail="Repository not found")
 
     force_full = payload.force_full if payload is not None else False
-    run = IndexRun(repo_id=repo.id, trigger="reindex", status="queued")
-    session.add(run)
-    repo.status = "indexing"
-    await session.commit()
-    await session.refresh(run)
-
-    run_id_val = run.id
-    index_repository_task.delay(str(repo_id), str(run_id_val), force_full)
-
-    session.expire_all()
-    refreshed_run = await session.get(IndexRun, run_id_val) or run
-    return IndexRunOut(
-        id=refreshed_run.id,
-        repo_id=refreshed_run.repo_id,
-        trigger=refreshed_run.trigger,
-        commit_sha=refreshed_run.commit_sha,
-        status=refreshed_run.status,
-        files_scanned=refreshed_run.files_scanned,
-        files_changed=refreshed_run.files_changed,
-        nodes_upserted=refreshed_run.nodes_upserted,
-        edges_created=refreshed_run.edges_created,
-        error_message=refreshed_run.error_message,
-        started_at=refreshed_run.started_at,
-        finished_at=refreshed_run.finished_at,
+    run = await enqueue_index_run(
+        session,
+        repo,
+        trigger="reindex",
+        force_full=force_full,
+        mark_indexing=True,
+        refresh_after_dispatch=True,
+        dispatch_fn=index_repository_task.delay,
     )
+    return IndexRunOut.model_validate(run)
 
 
 @router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -226,12 +174,5 @@ async def delete_repository(
     if repo is None:
         raise HTTPException(status_code=404, detail="Repository not found")
 
-    await session.delete(repo)
-    await session.commit()
-
-    settings = get_settings()
-    repo_dir = Path(settings.REPO_STORAGE_DIR) / str(repo_id)
-    if repo_dir.exists():
-        shutil.rmtree(repo_dir, ignore_errors=True)
-
+    await delete_repository_and_workspace(session, repo)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1,4 +1,9 @@
-import { RiDeleteBinLine, RiRefreshLine } from '@remixicon/react';
+import {
+  RiDeleteBinLine,
+  RiGitBranchLine,
+  RiRefreshLine,
+  RiSettings3Line,
+} from '@remixicon/react';
 import type {
   BridgeItem,
   CycleItem,
@@ -21,6 +26,7 @@ interface SidebarProps {
   selectedNodeId: string | null;
   onReindexRepo: (repoId: string) => void;
   onDeleteRepo: (repoId: string) => void;
+  onSelectRepoDetails: (repo: RepoItem) => void;
   onSelectNodeId: (nodeId: string) => void;
 }
 
@@ -40,6 +46,7 @@ export function Sidebar({
   selectedNodeId,
   onReindexRepo,
   onDeleteRepo,
+  onSelectRepoDetails,
   onSelectNodeId,
 }: SidebarProps) {
   const orderedNames = repos.map((r) => r.name);
@@ -86,6 +93,15 @@ export function Sidebar({
                     <span title={repo.status} className="inline-flex items-center px-0.5">
                       <StatusDot state={dotState} />
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => onSelectRepoDetails(repo)}
+                      title="Repository runs & settings"
+                      aria-label={`Details for ${repo.name}`}
+                      className="p-1 rounded-[4px] hover:bg-surface text-ink-muted hover:text-ink-primary transition-colors cursor-pointer"
+                    >
+                      <RiSettings3Line className="w-3.5 h-3.5" />
+                    </button>
                     {isAdmin && (
                       <>
                         <button
@@ -112,6 +128,24 @@ export function Sidebar({
                 </div>
 
                 <div className="mt-1 pl-4 flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-ink-muted">
+                  <span
+                    className="inline-flex items-center gap-1 truncate max-w-[115px]"
+                    title={repo.default_branch}
+                  >
+                    <RiGitBranchLine className="w-2.5 h-2.5 shrink-0 text-ink-subtle" />
+                    <span className="truncate">{repo.default_branch}</span>
+                  </span>
+                  {repo.last_indexed_commit && (
+                    <>
+                      <span className="text-ink-subtle">·</span>
+                      <span title={repo.last_indexed_commit}>
+                        {repo.last_indexed_commit.slice(0, 7)}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className="mt-0.5 pl-4 flex items-center gap-1.5 text-[10px] font-mono tabular-nums text-ink-muted">
                   <span>{repo.node_count} nodes</span>
                   <span className="text-ink-subtle">·</span>
                   <span>{repo.edge_count} edges</span>

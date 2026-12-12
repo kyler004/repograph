@@ -10,6 +10,8 @@ from sqlalchemy import String, case, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.git_url import build_remote_file_url
+from app.indexer.git_sync import GitWorkspaceManager
 from app.models.graph import GraphEdge, GraphNode
 from app.models.repository import Repository
 
@@ -527,37 +529,35 @@ async def search_symbols(
 async def get_symbol_source(session: AsyncSession, node_id: UUID) -> dict[str, Any] | None:
     row = (
         await session.execute(
-            select(GraphNode, Repository.name)
+            select(GraphNode, Repository)
             .join(Repository, Repository.id == GraphNode.repo_id)
             .where(GraphNode.id == node_id)
         )
     ).first()
     if row is None:
         return None
-    node, repo_name = row
+    node, repo = row
 
     settings = get_settings()
-    repo_root = (Path(settings.REPO_STORAGE_DIR) / str(node.repo_id)).resolve()
-    target_path = (repo_root / node.file_path).resolve()
-
-    code_text = ""
-    context_start = node.start_line
-    context_end = node.end_line
-    total_lines = node.end_line
-
-    if target_path.is_relative_to(repo_root) and target_path.is_file():
-        all_lines = target_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        total_lines = max(1, len(all_lines))
-        if total_lines <= 600:
-            context_start = 1
-            context_end = total_lines
-        else:
-            context_start = max(1, node.start_line - 40)
-            context_end = min(total_lines, node.end_line + 40)
-        snippet_lines = all_lines[context_start - 1 : context_end]
-        code_text = "\n".join(snippet_lines)
+    workspace = GitWorkspaceManager(storage_dir=settings.REPO_STORAGE_DIR)
+    code_snippet, context_start, context_end, total_lines = workspace.read_source_snippet(
+        repo_id=node.repo_id,
+        file_path=node.file_path,
+        start_line=node.start_line,
+        end_line=node.end_line,
+    )
+    if code_snippet is not None:
+        code_text = code_snippet
     else:
         code_text = node.signature or f"// Source unavailable on disk for {node.file_path}"
+
+    source_url = build_remote_file_url(
+        git_url=repo.git_url,
+        ref=repo.last_indexed_commit or repo.default_branch,
+        file_path=node.file_path,
+        start_line=node.start_line,
+        end_line=node.end_line,
+    )
 
     in_edges = list(
         (
@@ -577,7 +577,7 @@ async def get_symbol_source(session: AsyncSession, node_id: UUID) -> dict[str, A
     return {
         "id": node.id,
         "repo_id": node.repo_id,
-        "repo_name": repo_name,
+        "repo_name": repo.name,
         "node_type": node.node_type,
         "name": node.name,
         "qualified_name": node.qualified_name,
@@ -595,4 +595,5 @@ async def get_symbol_source(session: AsyncSession, node_id: UUID) -> dict[str, A
         "callee_count": len(out_edges),
         "cross_repo_caller_count": sum(1 for e in in_edges if e.is_cross_repo),
         "cross_repo_callee_count": sum(1 for e in out_edges if e.is_cross_repo),
+        "source_url": source_url,
     }

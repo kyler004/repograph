@@ -5,7 +5,7 @@ import posixpath
 import re
 import socket
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from app.core.config import get_settings
 
@@ -198,3 +198,108 @@ def validate_git_url_network(raw_url: str, settings: Settings | None = None) -> 
         reason = _is_disallowed_ip(ip_obj, allow_private=allow_private)
         if reason:
             raise ValueError(f"Resolved git_url host IP is disallowed ({reason}).")
+
+
+_SCP_GIT_URL_RE = re.compile(r"^(?:[^@/\s]+@)?([^:/\s]+):([^/\s].*)$")
+
+
+def validate_branch_name(branch: str) -> str:
+    cleaned = branch.strip()
+    if not cleaned:
+        raise ValueError("Invalid git branch name.")
+    if cleaned.startswith(("-", "/")) or cleaned.endswith(("/", ".", ".lock")):
+        raise ValueError("Invalid git branch name.")
+    if ".." in cleaned or "@{" in cleaned or "\\" in cleaned or "//" in cleaned:
+        raise ValueError("Invalid git branch name.")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() or ch in "~^:?*[" for ch in cleaned):
+        raise ValueError("Invalid git branch name.")
+    return cleaned
+
+
+def build_remote_file_url(
+    git_url: str,
+    ref: str | None,
+    file_path: str,
+    start_line: int | None = None,
+    end_line: int | None = None,
+) -> str | None:
+    """Build a provider-aware browser source link (without leaking embedded credentials)."""
+    if not git_url or not ref or not ref.strip() or not file_path:
+        return None
+
+    raw_url = git_url.strip()
+    if raw_url.startswith("/"):
+        return None
+
+    clean_path = posixpath.normpath(file_path.strip().lstrip("/"))
+    if not clean_path or clean_path == "." or clean_path.startswith(".."):
+        return None
+
+    clean_ref = ref.strip()
+
+    scheme = "https"
+    host = ""
+    port: int | None = None
+    repo_path = ""
+
+    if "://" in raw_url:
+        parsed = urlparse(raw_url)
+        if parsed.scheme in {"file", ""}:
+            return None
+        if parsed.scheme in {"http", "https"}:
+            scheme = parsed.scheme
+        elif parsed.scheme not in {"ssh", "git", "git+ssh"}:
+            return None
+        host = (parsed.hostname or "").strip().lower()
+        if parsed.scheme in {"http", "https"} and parsed.port:
+            port = parsed.port
+        repo_path = parsed.path.strip("/")
+    else:
+        scp_match = _SCP_GIT_URL_RE.match(raw_url)
+        if not scp_match:
+            return None
+        host = scp_match.group(1).strip().lower()
+        repo_path = scp_match.group(2).strip("/")
+
+    if not host or not repo_path:
+        return None
+
+    if repo_path.endswith(".git"):
+        repo_path = repo_path[:-4]
+    repo_path = repo_path.strip("/")
+    if not repo_path:
+        return None
+
+    netloc = f"{host}:{port}" if port else host
+    base_repo_url = f"{scheme}://{netloc}/{quote(repo_path, safe='/')}"
+    encoded_ref = quote(clean_ref, safe="/")
+    encoded_path = quote(clean_path, safe="/")
+
+    valid_start = start_line if (start_line is not None and start_line >= 1) else None
+    valid_end = (
+        end_line
+        if (valid_start is not None and end_line is not None and end_line > valid_start)
+        else None
+    )
+
+    if "gitlab" in host:
+        anchor = ""
+        if valid_start is not None:
+            anchor = f"#L{valid_start}-{valid_end}" if valid_end is not None else f"#L{valid_start}"
+        return f"{base_repo_url}/-/blob/{encoded_ref}/{encoded_path}{anchor}"
+
+    if "bitbucket" in host:
+        anchor = ""
+        if valid_start is not None:
+            anchor = (
+                f"#lines-{valid_start}:{valid_end}"
+                if valid_end is not None
+                else f"#lines-{valid_start}"
+            )
+        return f"{base_repo_url}/src/{encoded_ref}/{encoded_path}{anchor}"
+
+    anchor = ""
+    if valid_start is not None:
+        anchor = f"#L{valid_start}-L{valid_end}" if valid_end is not None else f"#L{valid_start}"
+    return f"{base_repo_url}/blob/{encoded_ref}/{encoded_path}{anchor}"
+

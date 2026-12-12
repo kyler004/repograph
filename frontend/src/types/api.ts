@@ -16,6 +16,8 @@ export interface RepoItem {
   node_count: number;
   edge_count: number;
   endpoint_count: number;
+  has_auth_token: boolean;
+  has_webhook_secret: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -26,6 +28,32 @@ export interface RepoCreatePayload {
   default_branch: string;
   auth_token?: string | null;
   webhook_secret?: string | null;
+}
+
+export interface RepoUpdatePayload {
+  name?: string;
+  git_url?: string;
+  default_branch?: string;
+  auth_token?: string;
+  webhook_secret?: string;
+  clear_auth_token?: boolean;
+  clear_webhook_secret?: boolean;
+  reindex?: boolean;
+}
+
+export interface IndexRunItem {
+  id: string;
+  repo_id: string;
+  trigger: string;
+  commit_sha: string | null;
+  status: string;
+  files_scanned: number;
+  files_changed: number;
+  nodes_upserted: number;
+  edges_created: number;
+  error_message: string | null;
+  started_at: string;
+  finished_at: string | null;
 }
 
 export interface GraphNodeItem {
@@ -112,6 +140,7 @@ export interface SymbolSourceResponse {
   callee_count: number;
   cross_repo_caller_count: number;
   cross_repo_callee_count: number;
+  source_url: string | null;
 }
 
 export interface OrphanEndpointItem {
