@@ -1,8 +1,8 @@
 from datetime import datetime
 from uuid import UUID
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.git_url import validate_git_url_syntax
+from app.core.git_url import validate_branch_name, validate_git_url_syntax
 
 
 class RepoCreate(BaseModel):
@@ -16,6 +16,11 @@ class RepoCreate(BaseModel):
     @classmethod
     def _validate_git_url(cls, value: str) -> str:
         return validate_git_url_syntax(value)
+
+    @field_validator("default_branch")
+    @classmethod
+    def _validate_default_branch(cls, value: str) -> str:
+        return validate_branch_name(value)
 
 
 class ReindexRequest(BaseModel):
@@ -33,11 +38,15 @@ class RepoOut(BaseModel):
     node_count: int = 0
     edge_count: int = 0
     endpoint_count: int = 0
+    has_auth_token: bool = False
+    has_webhook_secret: bool = False
     created_at: datetime
     updated_at: datetime
 
 
 class IndexRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     repo_id: UUID
     trigger: str

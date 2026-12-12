@@ -14,8 +14,9 @@ from app.core.config import get_settings
 from app.core.crypto import decrypt_secret
 from app.core.database import get_async_session
 from app.core.git_url import canonicalize_git_url
-from app.indexer.tasks import index_repository_task
-from app.models.repository import IndexRun, Repository
+from app.indexer.tasks import index_repository_task  # noqa: F401
+from app.models.repository import Repository
+from app.services.repo_service import enqueue_index_run
 
 router = APIRouter()
 
@@ -192,13 +193,15 @@ async def github_webhook(
                 "reason": "pull_request_not_merged_to_default_branch",
             }
 
-    run = IndexRun(repo_id=repo.id, trigger="webhook", status="queued")
-    session.add(run)
-    repo.status = "indexing"
-    await session.commit()
-    await session.refresh(run)
-
-    index_repository_task.delay(str(repo.id), str(run.id), False)
+    run = await enqueue_index_run(
+        session,
+        repo,
+        trigger="webhook",
+        force_full=False,
+        mark_indexing=True,
+        refresh_after_dispatch=False,
+        dispatch_fn=index_repository_task.delay,
+    )
     return {"status": "queued", "repo_id": str(repo.id), "run_id": str(run.id)}
 
 
@@ -297,11 +300,13 @@ async def gitlab_webhook(
                 "reason": "merge_request_not_merged_to_default_branch",
             }
 
-    run = IndexRun(repo_id=repo.id, trigger="webhook", status="queued")
-    session.add(run)
-    repo.status = "indexing"
-    await session.commit()
-    await session.refresh(run)
-
-    index_repository_task.delay(str(repo.id), str(run.id), False)
+    run = await enqueue_index_run(
+        session,
+        repo,
+        trigger="webhook",
+        force_full=False,
+        mark_indexing=True,
+        refresh_after_dispatch=False,
+        dispatch_fn=index_repository_task.delay,
+    )
     return {"status": "queued", "repo_id": str(repo.id), "run_id": str(run.id)}

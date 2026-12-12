@@ -180,3 +180,88 @@ async def test_symbol_source_includes_remote_source_url(
     )
     assert payload["source_url"].startswith(expected_prefix)
     assert f"#L{node.start_line}" in payload["source_url"]
+
+
+@pytest.mark.asyncio
+async def test_list_repositories_uses_single_query_and_exposes_credential_booleans(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    async_session: AsyncSession,
+) -> None:
+    from sqlalchemy import event
+
+    from app.core.database import async_engine
+    from app.services.repo_service import list_repositories_with_counts
+
+    r1 = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "billing-api",
+            "git_url": fixture_git_repos["billing_api"].as_uri(),
+            "default_branch": "main",
+            "auth_token": "ghp_test_token_123",
+            "webhook_secret": "wh_secret_123",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+    b_data = r1.json()
+    assert b_data["has_auth_token"] is True
+    assert b_data["has_webhook_secret"] is True
+    assert "auth_token" not in b_data
+    assert "webhook_secret" not in b_data
+
+    r2 = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "web-portal",
+            "git_url": fixture_git_repos["web_portal"].as_uri(),
+            "default_branch": "main",
+        },
+    )
+    assert r2.status_code == 201, r2.text
+    w_data = r2.json()
+    assert w_data["has_auth_token"] is False
+    assert w_data["has_webhook_secret"] is False
+
+    list_resp = await admin_client.get("/api/v1/repos")
+    assert list_resp.status_code == 200
+    items = {item["name"]: item for item in list_resp.json()}
+    assert items["billing-api"]["has_auth_token"] is True
+    assert items["billing-api"]["has_webhook_secret"] is True
+    assert items["billing-api"]["node_count"] > 0
+    assert items["billing-api"]["edge_count"] > 0
+    assert items["billing-api"]["endpoint_count"] >= 5
+    assert items["web-portal"]["has_auth_token"] is False
+    assert items["web-portal"]["has_webhook_secret"] is False
+
+    executed_queries: list[str] = []
+
+    def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany) -> None:
+        executed_queries.append(statement)
+
+    event.listen(async_engine.sync_engine, "before_cursor_execute", _capture_sql)
+    try:
+        repos_out = await list_repositories_with_counts(async_session)
+    finally:
+        event.remove(async_engine.sync_engine, "before_cursor_execute", _capture_sql)
+
+    assert len(repos_out) == 2
+    assert len(executed_queries) == 1
+
+
+@pytest.mark.asyncio
+async def test_register_repository_rejects_invalid_branch_name(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+) -> None:
+    for bad_branch in ["-evil", "bad..ref", "dir//branch"]:
+        resp = await admin_client.post(
+            "/api/v1/repos",
+            json={
+                "name": "invalid-branch-repo",
+                "git_url": fixture_git_repos["billing_api"].as_uri(),
+                "default_branch": bad_branch,
+            },
+        )
+        assert resp.status_code == 422, f"Expected 422 for {bad_branch}, got {resp.status_code}"
+
