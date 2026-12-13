@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  RiArrowLeftLine,
   RiGitRepositoryCommitsFill,
   RiLockLine,
   RiMailLine,
@@ -8,9 +9,10 @@ import {
 } from '@remixicon/react';
 import { AlertBanner, Badge, Button, Card, FieldLabel, Input } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
+import { navigate, replaceRoute } from '../utils/navigation';
 
 export function AuthPage() {
-  const { setupRequired, allowSelfRegistration, setupAdmin, login, register } = useAuth();
+  const { user, loading, setupRequired, allowSelfRegistration, setupAdmin, login, register } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>('login');
 
   const [displayName, setDisplayName] = useState('');
@@ -19,6 +21,12 @@ export function AuthPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!loading && user) {
+      replaceRoute('/app');
+    }
+  }, [loading, user]);
 
   const isSetup = setupRequired;
   const isRegister = !isSetup && mode === 'register' && allowSelfRegistration;
@@ -52,6 +60,7 @@ export function AuthPage() {
           password,
         });
       }
+      navigate('/app');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed');
     } finally {
@@ -64,17 +73,23 @@ export function AuthPage() {
       <div className="w-full max-w-md space-y-6">
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center">
-          <div className="w-10 h-10 rounded-[10px] bg-cobalt-600 border border-cobalt-400/40 flex items-center justify-center text-navy-50 shadow-[var(--shadow-button)]">
-            <RiGitRepositoryCommitsFill className="w-5 h-5" />
-          </div>
-          <div className="mt-3 flex items-center gap-2">
-            <h1 className="text-lg font-bold tracking-[-0.02em] text-ink-primary">
-              RepoGraph
-            </h1>
-            <Badge variant="navy" mono>
-              v1.0
-            </Badge>
-          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="flex flex-col items-center rounded-[var(--radius-md)] p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt-400/70 cursor-pointer hover:opacity-90 transition-opacity"
+          >
+            <div className="w-10 h-10 rounded-[10px] bg-cobalt-600 border border-cobalt-400/40 flex items-center justify-center text-navy-50 shadow-[var(--shadow-button)]">
+              <RiGitRepositoryCommitsFill className="w-5 h-5" />
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <h1 className="text-lg font-bold tracking-[-0.02em] text-ink-primary">
+                RepoGraph
+              </h1>
+              <Badge variant="navy" mono>
+                v1.0
+              </Badge>
+            </div>
+          </button>
           <p className="mt-1 text-xs text-ink-muted">
             Multi-repository architectural intelligence &amp; blast-radius explorer
           </p>
@@ -202,6 +217,17 @@ export function AuthPage() {
             </div>
           )}
         </Card>
+
+        <div className="flex justify-center">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="inline-flex items-center gap-1.5 text-xs text-ink-muted hover:text-ink-primary transition-colors cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt-400/70"
+          >
+            <RiArrowLeftLine className="w-3.5 h-3.5" />
+            <span>Back to RepoGraph overview</span>
+          </button>
+        </div>
       </div>
     </div>
   );
