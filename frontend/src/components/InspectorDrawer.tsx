@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { codeToTokens, type ThemedToken } from 'shiki';
+import { createHighlighterCore, type HighlighterCore, type ThemedToken } from 'shiki/core';
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import {
   RiArrowLeftSLine,
   RiArrowRightSLine,
@@ -30,6 +31,26 @@ import {
 } from './ui';
 
 type InspectorTab = 'code' | 'ai';
+type ShikiLang = 'python' | 'typescript' | 'tsx' | 'javascript' | 'jsx' | 'text';
+
+let highlighterPromise: Promise<HighlighterCore> | null = null;
+
+function getCodeHighlighter(): Promise<HighlighterCore> {
+  if (!highlighterPromise) {
+    highlighterPromise = createHighlighterCore({
+      themes: [import('shiki/dist/themes/github-dark-default.mjs')],
+      langs: [
+        import('shiki/dist/langs/python.mjs'),
+        import('shiki/dist/langs/typescript.mjs'),
+        import('shiki/dist/langs/tsx.mjs'),
+        import('shiki/dist/langs/javascript.mjs'),
+        import('shiki/dist/langs/jsx.mjs'),
+      ],
+      engine: createJavaScriptRegexEngine(),
+    });
+  }
+  return highlighterPromise;
+}
 
 interface InspectorDrawerProps {
   selectedNodeId: string | null;
@@ -40,7 +61,7 @@ interface InspectorDrawerProps {
   onFocusBlastRadius: (nodeId: string) => void;
 }
 
-function mapShikiLang(lang: string): string {
+function mapShikiLang(lang: string): ShikiLang {
   switch (lang.toLowerCase()) {
     case 'python':
       return 'python';
@@ -88,6 +109,7 @@ export function InspectorDrawer({
       return;
     }
 
+    const controller = new AbortController();
     let cancelled = false;
     setSourceLoading(true);
     setSourceError(null);
@@ -95,23 +117,28 @@ export function InspectorDrawer({
     setBriefError(null);
 
     apiClient
-      .getSymbolSource(selectedNodeId)
+      .getSymbolSource(selectedNodeId, controller.signal)
       .then(async (data) => {
         if (cancelled) return;
         setSourceData(data);
         try {
           const shikiLang = mapShikiLang(data.language);
-          const { tokens } = await codeToTokens(data.code || '', {
-            lang: shikiLang as never,
-            theme: 'github-dark-default',
-          });
-          if (!cancelled) setTokenLines(tokens);
+          if (shikiLang === 'text') {
+            if (!cancelled) setTokenLines([]);
+          } else {
+            const highlighter = await getCodeHighlighter();
+            const { tokens } = highlighter.codeToTokens(data.code || '', {
+              lang: shikiLang,
+              theme: 'github-dark-default',
+            });
+            if (!cancelled) setTokenLines(tokens);
+          }
         } catch {
           if (!cancelled) setTokenLines([]);
         }
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!cancelled && (err as { name?: string })?.name !== 'AbortError') {
           setSourceError(err instanceof Error ? err.message : 'Failed to load symbol source');
         }
       })
@@ -121,6 +148,7 @@ export function InspectorDrawer({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [selectedNodeId]);
 

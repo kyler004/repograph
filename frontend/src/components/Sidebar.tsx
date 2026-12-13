@@ -8,6 +8,7 @@ import type {
   BridgeItem,
   CycleItem,
   DeadSymbolItem,
+  DiagTab,
   OrphanEndpointItem,
   RepoItem,
   RepoStatus,
@@ -19,10 +20,23 @@ import { StatusDot, type StatusDotState } from './ui';
 interface SidebarProps {
   isAdmin: boolean;
   repos: RepoItem[];
+  activeDiagTab: DiagTab;
+  onDiagTabChange: (tab: DiagTab) => void;
   bridges: BridgeItem[];
   orphanedEndpoints: OrphanEndpointItem[];
   deadSymbols: DeadSymbolItem[];
   cycles: CycleItem[];
+  totalBridges?: number;
+  totalOrphanedEndpoints?: number;
+  totalDeadSymbols?: number;
+  totalCycles?: number;
+  hasMoreBridges?: boolean;
+  hasMoreOrphans?: boolean;
+  hasMoreDead?: boolean;
+  hasMoreCycles?: boolean;
+  diagLoading?: boolean;
+  diagLoadingMore?: boolean;
+  onLoadMoreDiag?: (tab: DiagTab) => void;
   selectedNodeId: string | null;
   onReindexRepo: (repoId: string) => void;
   onDeleteRepo: (repoId: string) => void;
@@ -39,10 +53,23 @@ function mapRepoStatusToDot(status: RepoStatus): StatusDotState {
 export function Sidebar({
   isAdmin,
   repos,
+  activeDiagTab,
+  onDiagTabChange,
   bridges,
   orphanedEndpoints,
   deadSymbols,
   cycles,
+  totalBridges,
+  totalOrphanedEndpoints,
+  totalDeadSymbols,
+  totalCycles,
+  hasMoreBridges,
+  hasMoreOrphans,
+  hasMoreDead,
+  hasMoreCycles,
+  diagLoading,
+  diagLoadingMore,
+  onLoadMoreDiag,
   selectedNodeId,
   onReindexRepo,
   onDeleteRepo,
@@ -168,10 +195,23 @@ export function Sidebar({
       </div>
 
       <DiagnosticsPanel
+        activeTab={activeDiagTab}
+        onTabChange={onDiagTabChange}
         bridges={bridges}
         orphanedEndpoints={orphanedEndpoints}
         deadSymbols={deadSymbols}
         cycles={cycles}
+        totalBridges={totalBridges}
+        totalOrphanedEndpoints={totalOrphanedEndpoints}
+        totalDeadSymbols={totalDeadSymbols}
+        totalCycles={totalCycles}
+        hasMoreBridges={hasMoreBridges}
+        hasMoreOrphans={hasMoreOrphans}
+        hasMoreDead={hasMoreDead}
+        hasMoreCycles={hasMoreCycles}
+        loading={diagLoading}
+        loadingMore={diagLoadingMore}
+        onLoadMore={onLoadMoreDiag}
         selectedNodeId={selectedNodeId}
         onSelectNodeId={onSelectNodeId}
       />
