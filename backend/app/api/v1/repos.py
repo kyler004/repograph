@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +33,7 @@ async def register_repository(
     session: AsyncSession = Depends(get_async_session),
 ) -> RepoOut:
     try:
-        validate_git_url_network(payload.git_url)
+        await anyio.to_thread.run_sync(validate_git_url_network, payload.git_url)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

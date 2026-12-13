@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.crypto import decrypt_secret
 from app.core.database import get_async_session
 from app.core.git_url import canonicalize_git_url
+from app.core.rate_limit import rate_limit_by_ip
 from app.indexer.tasks import index_repository_task  # noqa: F401
 from app.models.repository import Repository
 from app.services.repo_service import enqueue_index_run
@@ -88,7 +89,11 @@ async def _find_matching_repo(
     )
 
 
-@router.post("/github", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/github",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(rate_limit_by_ip("webhook", "WEBHOOK_RATE_LIMIT_PER_MINUTE"))],
+)
 async def github_webhook(
     request: Request,
     x_github_event: str | None = Header(default=None),
@@ -205,7 +210,11 @@ async def github_webhook(
     return {"status": "queued", "repo_id": str(repo.id), "run_id": str(run.id)}
 
 
-@router.post("/gitlab", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/gitlab",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(rate_limit_by_ip("webhook", "WEBHOOK_RATE_LIMIT_PER_MINUTE"))],
+)
 async def gitlab_webhook(
     request: Request,
     x_gitlab_event: str | None = Header(default=None),

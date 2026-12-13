@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import time
-from collections import deque
-from pathlib import Path
+import zlib
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import String, case, cast, func, or_, select, text
+import anyio
+from sqlalchemy import String, and_, any_, case, cast, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.git_url import build_remote_file_url
 from app.indexer.git_sync import GitWorkspaceManager
-from app.models.graph import GraphEdge, GraphNode
+from app.models.graph import GraphEdge, GraphNode, SourceBlob
 from app.models.repository import Repository
 
 
@@ -54,6 +54,7 @@ async def get_blast_radius(
     direction: str = "both",
     depth: int = 3,
     max_nodes: int = 250,
+    max_edges: int = 2500,
 ) -> dict[str, Any] | None:
     t0 = time.perf_counter()
 
@@ -128,9 +129,11 @@ async def get_blast_radius(
                 FROM graph_edges
                 WHERE source_node_id = ANY(:node_ids)
                   AND target_node_id = ANY(:node_ids)
+                ORDER BY is_cross_repo DESC, edge_type ASC, id ASC
+                LIMIT :max_edges
                 """
             ),
-            {"node_ids": node_ids},
+            {"node_ids": node_ids, "max_edges": max_edges},
         )
     ).mappings().all()
     edges = [
@@ -175,25 +178,18 @@ async def get_shortest_path(
     source_id: UUID,
     target_id: UUID,
     max_depth: int = 10,
+    max_visited: int = 5000,
 ) -> dict[str, Any] | None:
-    src_row = (
-        await session.execute(
-            select(GraphNode, Repository.name)
-            .join(Repository, Repository.id == GraphNode.repo_id)
-            .where(GraphNode.id == source_id)
-        )
-    ).first()
-    tgt_row = (
-        await session.execute(
-            select(GraphNode, Repository.name)
-            .join(Repository, Repository.id == GraphNode.repo_id)
-            .where(GraphNode.id == target_id)
-        )
-    ).first()
-    if src_row is None or tgt_row is None:
-        return None
-
     if source_id == target_id:
+        src_row = (
+            await session.execute(
+                select(GraphNode, Repository.name)
+                .join(Repository, Repository.id == GraphNode.repo_id)
+                .where(GraphNode.id == source_id)
+            )
+        ).first()
+        if src_row is None:
+            return None
         return {
             "source_id": source_id,
             "target_id": target_id,
@@ -203,37 +199,34 @@ async def get_shortest_path(
             "edges": [],
         }
 
-    parent: dict[UUID, tuple[UUID, GraphEdge]] = {}
-    visited: set[UUID] = {source_id}
-    frontier: list[UUID] = [source_id]
-    found = False
+    bfs_rows = (
+        await session.execute(
+            text(
+                """
+                SELECT step_index, node_id, edge_id
+                FROM get_shortest_path_bfs(:source_id, :target_id, :max_depth, :max_visited)
+                ORDER BY step_index ASC
+                """
+            ),
+            {
+                "source_id": source_id,
+                "target_id": target_id,
+                "max_depth": max_depth,
+                "max_visited": max_visited,
+            },
+        )
+    ).all()
 
-    for _ in range(max_depth):
-        if not frontier:
-            break
-        out_edges = list(
+    if not bfs_rows:
+        existing_ids = set(
             (
                 await session.scalars(
-                    select(GraphEdge).where(GraphEdge.source_node_id.in_(frontier))
+                    select(GraphNode.id).where(GraphNode.id == any_([source_id, target_id]))
                 )
             ).all()
         )
-        next_frontier: list[UUID] = []
-        for edge in out_edges:
-            nxt = edge.target_node_id
-            if nxt in visited:
-                continue
-            visited.add(nxt)
-            parent[nxt] = (edge.source_node_id, edge)
-            if nxt == target_id:
-                found = True
-                break
-            next_frontier.append(nxt)
-        if found:
-            break
-        frontier = next_frontier
-
-    if not found:
+        if source_id not in existing_ids or target_id not in existing_ids:
+            return None
         return {
             "source_id": source_id,
             "target_id": target_id,
@@ -243,32 +236,35 @@ async def get_shortest_path(
             "edges": [],
         }
 
-    # Reconstruct path
-    path_node_ids: deque[UUID] = deque([target_id])
-    path_edges: deque[GraphEdge] = deque()
-    cur = target_id
-    while cur != source_id:
-        prev_id, edge = parent[cur]
-        path_edges.appendleft(edge)
-        path_node_ids.appendleft(prev_id)
-        cur = prev_id
+    ordered_ids = [r.node_id for r in bfs_rows]
+    ordered_edge_ids = [r.edge_id for r in bfs_rows if r.edge_id is not None]
 
-    ordered_ids = list(path_node_ids)
     node_rows = (
         await session.execute(
             select(GraphNode, Repository.name)
             .join(Repository, Repository.id == GraphNode.repo_id)
-            .where(GraphNode.id.in_(ordered_ids))
+            .where(GraphNode.id == any_(ordered_ids))
         )
     ).all()
     node_map = {n.id: (n, rname) for n, rname in node_rows}
+
+    edge_map: dict[UUID, GraphEdge] = {}
+    if ordered_edge_ids:
+        edge_rows = list(
+            (
+                await session.scalars(
+                    select(GraphEdge).where(GraphEdge.id == any_(ordered_edge_ids))
+                )
+            ).all()
+        )
+        edge_map = {e.id: e for e in edge_rows}
 
     nodes_out = [
         _serialize_node(node_map[nid][0], node_map[nid][1], idx)
         for idx, nid in enumerate(ordered_ids)
         if nid in node_map
     ]
-    edges_out = [_serialize_edge(e) for e in path_edges]
+    edges_out = [_serialize_edge(edge_map[eid]) for eid in ordered_edge_ids if eid in edge_map]
 
     return {
         "source_id": source_id,
@@ -294,18 +290,27 @@ async def get_overview_graph(
             seen.add(nid)
             selected_ids.append(nid)
 
-    # 1. Always prioritize cross-repo CALLS_API bridge nodes and their neighbors
-    cross_edges = list(
-        (
-            await session.scalars(
-                select(GraphEdge).where(GraphEdge.is_cross_repo.is_(True)).limit(60)
+    # 1. Prioritize cross-repo CALLS_API bridge nodes and their neighbors (scoped when repo_id set)
+    cross_stmt = select(GraphEdge).where(GraphEdge.is_cross_repo.is_(True))
+    if repo_id is not None:
+        cross_stmt = cross_stmt.where(
+            or_(
+                select(GraphNode.id)
+                .where(GraphNode.id == GraphEdge.source_node_id, GraphNode.repo_id == repo_id)
+                .exists(),
+                select(GraphNode.id)
+                .where(GraphNode.id == GraphEdge.target_node_id, GraphNode.repo_id == repo_id)
+                .exists(),
             )
-        ).all()
-    )
-    bridge_seed_ids: set[UUID] = set()
+        )
+    cross_edges = list((await session.scalars(cross_stmt.limit(60))).all())
+    bridge_seed_ids: list[UUID] = []
+    seen_seeds: set[UUID] = set()
     for ce in cross_edges:
-        bridge_seed_ids.add(ce.source_node_id)
-        bridge_seed_ids.add(ce.target_node_id)
+        for sid in (ce.source_node_id, ce.target_node_id):
+            if sid not in seen_seeds:
+                seen_seeds.add(sid)
+                bridge_seed_ids.append(sid)
 
     if repo_id is not None:
         # Include nodes from requested repo plus bridge partners
@@ -331,37 +336,50 @@ async def get_overview_graph(
 
     # 2. Expand 1 hop around bridge seeds so callers/handlers show context
     if bridge_seed_ids and len(selected_ids) < limit and repo_id is None:
-        nbr_edges = list(
+        nbr_out = list(
             (
                 await session.scalars(
                     select(GraphEdge)
-                    .where(
-                        or_(
-                            GraphEdge.source_node_id.in_(bridge_seed_ids),
-                            GraphEdge.target_node_id.in_(bridge_seed_ids),
-                        )
-                    )
-                    .limit(200)
+                    .where(GraphEdge.source_node_id == any_(bridge_seed_ids))
+                    .limit(100)
                 )
             ).all()
         )
-        for ne in nbr_edges:
+        nbr_in = list(
+            (
+                await session.scalars(
+                    select(GraphEdge)
+                    .where(GraphEdge.target_node_id == any_(bridge_seed_ids))
+                    .limit(100)
+                )
+            ).all()
+        )
+        for ne in (*nbr_out, *nbr_in):
             _add_id(ne.source_node_id)
             _add_id(ne.target_node_id)
 
-    # 3. Fill remaining budget with key symbols (endpoints, components, functions, classes)
-    if len(selected_ids) < limit:
-        stmt = select(GraphNode.id).where(GraphNode.node_type != "file")
+    # 3. Fill remaining budget with key symbols per indexed node_type bucket
+    priority_types = ("api_endpoint", "component", "function", "class")
+    for ntype in priority_types:
+        remaining = limit - len(selected_ids)
+        if remaining <= 0:
+            break
+        stmt = select(GraphNode.id).where(GraphNode.node_type == ntype)
         if repo_id is not None:
             stmt = stmt.where(GraphNode.repo_id == repo_id)
-        priority_order = case(
-            (GraphNode.node_type == "api_endpoint", 0),
-            (GraphNode.node_type == "component", 1),
-            (GraphNode.node_type == "function", 2),
-            (GraphNode.node_type == "class", 3),
-            else_=4,
+        stmt = stmt.order_by(GraphNode.name).limit(remaining)
+        extra_ids = list((await session.scalars(stmt)).all())
+        for nid in extra_ids:
+            _add_id(nid)
+
+    if len(selected_ids) < limit:
+        remaining = limit - len(selected_ids)
+        stmt = select(GraphNode.id).where(
+            GraphNode.node_type.notin_(["file", *priority_types])
         )
-        stmt = stmt.order_by(priority_order, GraphNode.name).limit(limit)
+        if repo_id is not None:
+            stmt = stmt.where(GraphNode.repo_id == repo_id)
+        stmt = stmt.order_by(GraphNode.name).limit(remaining)
         extra_ids = list((await session.scalars(stmt)).all())
         for nid in extra_ids:
             _add_id(nid)
@@ -392,7 +410,7 @@ async def get_overview_graph(
         await session.execute(
             select(GraphNode, Repository.name)
             .join(Repository, Repository.id == GraphNode.repo_id)
-            .where(GraphNode.id.in_(selected_ids))
+            .where(GraphNode.id == any_(selected_ids))
         )
     ).all()
     nodes = [_serialize_node(n, rname, 0) for n, rname in node_rows]
@@ -401,8 +419,8 @@ async def get_overview_graph(
         (
             await session.scalars(
                 select(GraphEdge).where(
-                    GraphEdge.source_node_id.in_(selected_ids),
-                    GraphEdge.target_node_id.in_(selected_ids),
+                    GraphEdge.source_node_id == any_(selected_ids),
+                    GraphEdge.target_node_id == any_(selected_ids),
                 )
             )
         ).all()
@@ -425,6 +443,42 @@ async def get_overview_graph(
     }
 
 
+def _slice_source_lines(
+    all_lines: list[str],
+    start_line: int,
+    end_line: int,
+    max_full_file_lines: int = 600,
+    context_padding: int = 40,
+) -> tuple[str, int, int, int]:
+    total_lines = max(1, len(all_lines))
+    if total_lines <= max_full_file_lines:
+        context_start = 1
+        context_end = total_lines
+    else:
+        context_start = max(1, start_line - context_padding)
+        context_end = min(total_lines, end_line + context_padding)
+    snippet_lines = all_lines[context_start - 1 : context_end]
+    return "\n".join(snippet_lines), context_start, context_end, total_lines
+
+
+def _serialize_search_hit(n: GraphNode, rname: str, score: float) -> dict[str, Any]:
+    return {
+        "id": n.id,
+        "repo_id": n.repo_id,
+        "repo_name": rname,
+        "node_type": n.node_type,
+        "name": n.name,
+        "qualified_name": n.qualified_name,
+        "file_path": n.file_path,
+        "language": n.language,
+        "start_line": n.start_line,
+        "end_line": n.end_line,
+        "signature": n.signature,
+        "normalized_route": n.normalized_route,
+        "score": round(float(score), 3),
+    }
+
+
 async def search_symbols(
     session: AsyncSession,
     q: str = "",
@@ -440,39 +494,52 @@ async def search_symbols(
         filters.append(GraphNode.node_type == node_type)
 
     if not query_str:
-        priority = case(
-            (GraphNode.node_type == "api_endpoint", 0),
-            (GraphNode.node_type == "component", 1),
-            (GraphNode.node_type == "function", 2),
-            (GraphNode.node_type == "class", 3),
-            else_=4,
-        )
-        stmt = (
-            select(GraphNode, Repository.name)
-            .join(Repository, Repository.id == GraphNode.repo_id)
-            .where(*filters)
-            .order_by(priority, GraphNode.name)
-            .limit(limit)
-        )
-        rows = (await session.execute(stmt)).all()
-        return [
-            {
-                "id": n.id,
-                "repo_id": n.repo_id,
-                "repo_name": rname,
-                "node_type": n.node_type,
-                "name": n.name,
-                "qualified_name": n.qualified_name,
-                "file_path": n.file_path,
-                "language": n.language,
-                "start_line": n.start_line,
-                "end_line": n.end_line,
-                "signature": n.signature,
-                "normalized_route": n.normalized_route,
-                "score": 1.0,
-            }
-            for n, rname in rows
-        ]
+        if node_type:
+            stmt = (
+                select(GraphNode, Repository.name)
+                .join(Repository, Repository.id == GraphNode.repo_id)
+                .where(*filters)
+                .order_by(GraphNode.name)
+                .limit(limit)
+            )
+            rows = (await session.execute(stmt)).all()
+            return [_serialize_search_hit(n, rname, 1.0) for n, rname in rows]
+
+        priority_types = ("api_endpoint", "component", "function", "class")
+        results: list[dict[str, Any]] = []
+        seen_ids: set[UUID] = set()
+        for ntype in priority_types:
+            remaining = limit - len(results)
+            if remaining <= 0:
+                break
+            stmt = (
+                select(GraphNode, Repository.name)
+                .join(Repository, Repository.id == GraphNode.repo_id)
+                .where(*filters, GraphNode.node_type == ntype)
+                .order_by(GraphNode.name)
+                .limit(remaining)
+            )
+            for n, rname in (await session.execute(stmt)).all():
+                if n.id not in seen_ids:
+                    seen_ids.add(n.id)
+                    results.append(_serialize_search_hit(n, rname, 1.0))
+
+        if len(results) < limit:
+            remaining = limit - len(results)
+            stmt = (
+                select(GraphNode, Repository.name)
+                .join(Repository, Repository.id == GraphNode.repo_id)
+                .where(*filters, GraphNode.node_type.notin_(list(priority_types)))
+                .order_by(GraphNode.name)
+                .limit(remaining)
+            )
+            for n, rname in (await session.execute(stmt)).all():
+                if n.id not in seen_ids:
+                    seen_ids.add(n.id)
+                    results.append(_serialize_search_hit(n, rname, 1.0))
+        return results
+
+    await session.execute(text("SELECT set_config('pg_trgm.similarity_threshold', '0.15', true)"))
 
     ilike_pat = f"%{query_str}%"
     prefix_pat = f"{query_str}%"
@@ -497,33 +564,19 @@ async def search_symbols(
             or_(
                 GraphNode.name.ilike(ilike_pat),
                 GraphNode.qualified_name.ilike(ilike_pat),
-                GraphNode.normalized_route.ilike(ilike_pat),
-                func.similarity(GraphNode.name, query_str) > 0.15,
-                func.similarity(GraphNode.qualified_name, query_str) > 0.15,
+                and_(
+                    GraphNode.normalized_route.is_not(None),
+                    GraphNode.normalized_route.ilike(ilike_pat),
+                ),
+                GraphNode.name.op("%")(query_str),
+                GraphNode.qualified_name.op("%")(query_str),
             ),
         )
         .order_by(score_col.desc(), GraphNode.name)
         .limit(limit)
     )
     rows = (await session.execute(stmt)).all()
-    return [
-        {
-            "id": n.id,
-            "repo_id": n.repo_id,
-            "repo_name": rname,
-            "node_type": n.node_type,
-            "name": n.name,
-            "qualified_name": n.qualified_name,
-            "file_path": n.file_path,
-            "language": n.language,
-            "start_line": n.start_line,
-            "end_line": n.end_line,
-            "signature": n.signature,
-            "normalized_route": n.normalized_route,
-            "score": round(float(score or 0.0), 3),
-        }
-        for n, rname, score in rows
-    ]
+    return [_serialize_search_hit(n, rname, float(score or 0.0)) for n, rname, score in rows]
 
 
 async def get_symbol_source(session: AsyncSession, node_id: UUID) -> dict[str, Any] | None:
@@ -538,18 +591,31 @@ async def get_symbol_source(session: AsyncSession, node_id: UUID) -> dict[str, A
         return None
     node, repo = row
 
-    settings = get_settings()
-    workspace = GitWorkspaceManager(storage_dir=settings.REPO_STORAGE_DIR)
-    code_snippet, context_start, context_end, total_lines = workspace.read_source_snippet(
-        repo_id=node.repo_id,
-        file_path=node.file_path,
-        start_line=node.start_line,
-        end_line=node.end_line,
+    blob = await session.scalar(
+        select(SourceBlob).where(
+            SourceBlob.repo_id == node.repo_id,
+            SourceBlob.file_path == node.file_path,
+        )
     )
-    if code_snippet is not None:
-        code_text = code_snippet
+    if blob is not None:
+        raw_text = zlib.decompress(blob.content_zlib).decode("utf-8", errors="replace")
+        code_text, context_start, context_end, total_lines = _slice_source_lines(
+            raw_text.splitlines(), node.start_line, node.end_line
+        )
     else:
-        code_text = node.signature or f"// Source unavailable on disk for {node.file_path}"
+        settings = get_settings()
+        workspace = GitWorkspaceManager(storage_dir=settings.REPO_STORAGE_DIR)
+        code_snippet, context_start, context_end, total_lines = await anyio.to_thread.run_sync(
+            workspace.read_source_snippet,
+            node.repo_id,
+            node.file_path,
+            node.start_line,
+            node.end_line,
+        )
+        if code_snippet is not None:
+            code_text = code_snippet
+        else:
+            code_text = node.signature or f"// Source unavailable on disk for {node.file_path}"
 
     source_url = build_remote_file_url(
         git_url=repo.git_url,
@@ -559,20 +625,22 @@ async def get_symbol_source(session: AsyncSession, node_id: UUID) -> dict[str, A
         end_line=node.end_line,
     )
 
-    in_edges = list(
-        (
-            await session.scalars(
-                select(GraphEdge).where(GraphEdge.target_node_id == node.id)
-            )
-        ).all()
-    )
-    out_edges = list(
-        (
-            await session.scalars(
-                select(GraphEdge).where(GraphEdge.source_node_id == node.id)
-            )
-        ).all()
-    )
+    in_counts = (
+        await session.execute(
+            select(
+                func.count().label("total"),
+                func.count().filter(GraphEdge.is_cross_repo.is_(True)).label("cross"),
+            ).where(GraphEdge.target_node_id == node.id)
+        )
+    ).one()
+    out_counts = (
+        await session.execute(
+            select(
+                func.count().label("total"),
+                func.count().filter(GraphEdge.is_cross_repo.is_(True)).label("cross"),
+            ).where(GraphEdge.source_node_id == node.id)
+        )
+    ).one()
 
     return {
         "id": node.id,
@@ -591,9 +659,9 @@ async def get_symbol_source(session: AsyncSession, node_id: UUID) -> dict[str, A
         "context_end_line": context_end,
         "total_file_lines": total_lines,
         "code": code_text,
-        "caller_count": len(in_edges),
-        "callee_count": len(out_edges),
-        "cross_repo_caller_count": sum(1 for e in in_edges if e.is_cross_repo),
-        "cross_repo_callee_count": sum(1 for e in out_edges if e.is_cross_repo),
+        "caller_count": int(in_counts.total or 0),
+        "callee_count": int(out_counts.total or 0),
+        "cross_repo_caller_count": int(in_counts.cross or 0),
+        "cross_repo_callee_count": int(out_counts.cross or 0),
         "source_url": source_url,
     }

@@ -84,8 +84,15 @@ def test_production_secret_validation_api_and_worker(
     with pytest.raises(RuntimeError, match="ALLOW_LOCAL_GIT_URLS"):
         get_settings().validate_production_secrets()
 
-    # Valid production config passes on both Settings and worker_init
+    # COOKIE_SECURE=false forbidden in production
     monkeypatch.setenv("ALLOW_LOCAL_GIT_URLS", "false")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    get_settings.cache_clear()
+    with pytest.raises(RuntimeError, match="COOKIE_SECURE"):
+        get_settings().validate_production_secrets()
+
+    # Valid production config passes on both Settings and worker_init
+    monkeypatch.setenv("COOKIE_SECURE", "true")
     get_settings.cache_clear()
     get_settings().validate_production_secrets()
     _validate_worker_secrets()

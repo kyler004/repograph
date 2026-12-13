@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_async_session
 from app.core.deps import AuthPrincipal, require_user
+from app.core.rate_limit import rate_limit_by_ip
 from app.core.security import (
     create_access_token,
     generate_refresh_token,
@@ -116,7 +118,12 @@ async def auth_status(
     )
 
 
-@router.post("/setup", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/setup",
+    response_model=AuthTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_by_ip("auth", "AUTH_RATE_LIMIT_PER_MINUTE"))],
+)
 async def setup_initial_admin(
     payload: SetupAdminRequest,
     response: Response,
@@ -130,10 +137,11 @@ async def setup_initial_admin(
             detail="Workspace setup is already complete.",
         )
 
+    pw_hash = await anyio.to_thread.run_sync(hash_password, payload.password)
     user = User(
         email=normalize_email(payload.email),
         display_name=payload.display_name.strip(),
-        password_hash=hash_password(payload.password),
+        password_hash=pw_hash,
         role="admin",
         auth_provider="local",
         is_active=True,
@@ -143,7 +151,12 @@ async def setup_initial_admin(
     return await _issue_session_tokens(session, response, user)
 
 
-@router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=AuthTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit_by_ip("auth", "AUTH_RATE_LIMIT_PER_MINUTE"))],
+)
 async def register_viewer(
     payload: RegisterRequest,
     response: Response,
@@ -171,10 +184,11 @@ async def register_viewer(
             detail="An account with this email already exists.",
         )
 
+    pw_hash = await anyio.to_thread.run_sync(hash_password, payload.password)
     user = User(
         email=email_norm,
         display_name=payload.display_name.strip(),
-        password_hash=hash_password(payload.password),
+        password_hash=pw_hash,
         role="viewer",
         auth_provider="local",
         is_active=True,
@@ -184,7 +198,11 @@ async def register_viewer(
     return await _issue_session_tokens(session, response, user)
 
 
-@router.post("/login", response_model=AuthTokenResponse)
+@router.post(
+    "/login",
+    response_model=AuthTokenResponse,
+    dependencies=[Depends(rate_limit_by_ip("auth", "AUTH_RATE_LIMIT_PER_MINUTE"))],
+)
 async def login(
     payload: LoginRequest,
     response: Response,
@@ -192,7 +210,9 @@ async def login(
 ) -> AuthTokenResponse:
     email_norm = normalize_email(payload.email)
     user = await session.scalar(select(User).where(User.email == email_norm))
-    if user is None or not verify_password(payload.password, user.password_hash):
+    if user is None or not await anyio.to_thread.run_sync(
+        verify_password, payload.password, user.password_hash
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -205,7 +225,11 @@ async def login(
     return await _issue_session_tokens(session, response, user)
 
 
-@router.post("/refresh", response_model=AuthTokenResponse)
+@router.post(
+    "/refresh",
+    response_model=AuthTokenResponse,
+    dependencies=[Depends(rate_limit_by_ip("auth", "AUTH_RATE_LIMIT_PER_MINUTE"))],
+)
 async def refresh_session(
     request: Request,
     response: Response,
@@ -224,6 +248,7 @@ async def refresh_session(
             select(RefreshToken, User)
             .join(User, User.id == RefreshToken.user_id)
             .where(RefreshToken.token_hash == hash_token(raw_refresh))
+            .with_for_update(of=RefreshToken)
         )
     ).first()
     if row is None:
@@ -319,13 +344,15 @@ async def change_password(
     session: AsyncSession = Depends(get_async_session),
 ) -> Response:
     user = principal.user
-    if not verify_password(payload.current_password, user.password_hash):
+    if not await anyio.to_thread.run_sync(
+        verify_password, payload.current_password, user.password_hash
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect",
         )
 
-    user.password_hash = hash_password(payload.new_password)
+    user.password_hash = await anyio.to_thread.run_sync(hash_password, payload.new_password)
     now = datetime.now(timezone.utc)
     await session.execute(
         update(RefreshToken)

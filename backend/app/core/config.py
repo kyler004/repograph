@@ -76,8 +76,19 @@ class Settings(BaseSettings):
     ALLOW_SELF_REGISTRATION: bool = False
     BOOTSTRAP_ADMIN_EMAIL: str | None = None
     BOOTSTRAP_ADMIN_PASSWORD: str | None = None
+    ENABLE_API_DOCS: bool | None = None
+
+    AUTH_RATE_LIMIT_PER_MINUTE: int = Field(default=30, ge=1, le=10_000)
+    WEBHOOK_RATE_LIMIT_PER_MINUTE: int = Field(default=120, ge=1, le=10_000)
+    API_RATE_LIMIT_PER_MINUTE: int = Field(default=300, ge=1, le=100_000)
+    DIAGNOSTICS_CACHE_TTL_SECONDS: int = Field(default=60, ge=0, le=3600)
 
     CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://localhost:5173"]
+
+    def should_enable_docs(self) -> bool:
+        if self.ENABLE_API_DOCS is not None:
+            return self.ENABLE_API_DOCS
+        return self.APP_ENV.lower() != "production"
 
     @field_validator("AI_PROVIDER", mode="before")
     @classmethod
@@ -150,6 +161,10 @@ class Settings(BaseSettings):
             if self.ALLOW_LOCAL_GIT_URLS:
                 raise RuntimeError(
                     "APP_ENV=production forbids ALLOW_LOCAL_GIT_URLS=true."
+                )
+            if not self.COOKIE_SECURE:
+                raise RuntimeError(
+                    "APP_ENV=production requires COOKIE_SECURE=true."
                 )
 
     def resolve_antigravity_dir(self) -> Path:

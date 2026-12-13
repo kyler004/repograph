@@ -29,6 +29,10 @@ class DeadSymbolItem(BaseModel):
 class OrphansResponse(BaseModel):
     orphaned_endpoints: list[OrphanEndpointItem]
     dead_symbols: list[DeadSymbolItem]
+    total_orphaned_endpoints: int = 0
+    total_dead_symbols: int = 0
+    has_more_endpoints: bool = False
+    has_more_dead_symbols: bool = False
 
 
 class CycleNodeItem(BaseModel):
@@ -48,6 +52,8 @@ class CycleItem(BaseModel):
 
 class CyclesResponse(BaseModel):
     cycles: list[CycleItem]
+    total_cycles: int = 0
+    has_more: bool = False
 
 
 class BridgeNodeSummary(BaseModel):
@@ -75,3 +81,5 @@ class BridgeItem(BaseModel):
 
 class BridgesResponse(BaseModel):
     bridges: list[BridgeItem]
+    total_bridges: int = 0
+    has_more: bool = False
