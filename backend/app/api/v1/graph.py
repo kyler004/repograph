@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
 from app.core.deps import require_user
+from app.core.rate_limit import rate_limit_by_user
 from app.schemas.graph import BlastRadiusResponse, OverviewResponse, ShortestPathResponse
 from app.services.graph_service import (
     get_blast_radius,
@@ -15,7 +16,12 @@ from app.services.graph_service import (
     get_shortest_path,
 )
 
-router = APIRouter(dependencies=[Depends(require_user)])
+router = APIRouter(
+    dependencies=[
+        Depends(require_user),
+        Depends(rate_limit_by_user("api", "API_RATE_LIMIT_PER_MINUTE")),
+    ]
+)
 
 
 @router.get("/blast-radius", response_model=BlastRadiusResponse)

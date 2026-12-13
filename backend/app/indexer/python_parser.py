@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import tree_sitter_python as tspython
@@ -9,6 +10,16 @@ from app.indexer.route_normalizer import join_route_prefix, normalize_path, norm
 from app.indexer.types import ParsedNode, ParsedReference, ParseResult
 
 PY_LANGUAGE = Language(tspython.language())
+_THREAD_LOCAL = threading.local()
+
+
+def _get_python_parser() -> Parser:
+    parser = getattr(_THREAD_LOCAL, "py_parser", None)
+    if parser is None:
+        parser = Parser(PY_LANGUAGE)
+        _THREAD_LOCAL.py_parser = parser
+    return parser
+
 
 _HTTP_DECORATOR_METHODS = {"get", "post", "put", "patch", "delete", "options", "head"}
 _GENERIC_ROUTE_METHODS = {"route", "api_route"}
@@ -145,7 +156,7 @@ def parse_python_file(
     source_bytes: bytes,
     blob_sha: str,
 ) -> ParseResult:
-    parser = Parser(PY_LANGUAGE)
+    parser = _get_python_parser()
     tree = parser.parse(source_bytes)
     root = tree.root_node
 
@@ -186,12 +197,14 @@ def parse_python_file(
                     prefix_val = _extract_string_literal(prefix_node, source_bytes) or ""
                     router_mounts.append({"router_expr": router_expr, "prefix": prefix_val})
 
-    # Also catch include_router inside helper functions (e.g. create_app)
-    def _scan_router_mounts(node: Node) -> None:
-        if node.type == "call":
-            callee = _node_text(node.child_by_field_name("function"), source_bytes)
+    # Also catch include_router inside helper functions (e.g. create_app) iteratively
+    mount_stack: list[Node] = [root]
+    while mount_stack:
+        cur = mount_stack.pop()
+        if cur.type == "call":
+            callee = _node_text(cur.child_by_field_name("function"), source_bytes)
             if callee.endswith((".include_router", ".register_blueprint")):
-                pos, kw = _parse_call_args(node, source_bytes)
+                pos, kw = _parse_call_args(cur, source_bytes)
                 if pos:
                     router_expr = _node_text(pos[0], source_bytes).strip()
                     prefix_node = kw.get("prefix") or kw.get("url_prefix")
@@ -199,10 +212,8 @@ def parse_python_file(
                     entry = {"router_expr": router_expr, "prefix": prefix_val}
                     if entry not in router_mounts:
                         router_mounts.append(entry)
-        for ch in node.children:
-            _scan_router_mounts(ch)
-
-    _scan_router_mounts(root)
+        if cur.children:
+            mount_stack.extend(reversed(cur.children))
 
     file_node = ParsedNode(
         node_type="file",
@@ -222,51 +233,62 @@ def parse_python_file(
     )
     result.nodes.append(file_node)
 
-    def _collect_calls(node: Node, owner_qname: str) -> None:
-        if node.type == "class_definition":
-            return
-        if owner_qname == file_qname and node.type in (
-            "function_definition",
-            "decorated_definition",
-        ):
-            return
-        if node.type == "call":
-            func_node = node.child_by_field_name("function")
-            callee = _node_text(func_node, source_bytes).strip()
-            line_no = node.start_point[0] + 1
-            if callee:
-                result.references.append(
-                    ParsedReference(
-                        source_qualified_name=owner_qname,
-                        ref_type="CALL",
-                        raw_target=callee,
-                        call_site_line=line_no,
-                    )
-                )
-            # Detect Python HTTP client calls
-            if func_node is not None and func_node.type == "attribute":
-                obj_text = _node_text(func_node.child_by_field_name("object"), source_bytes).strip()
-                method_text = _node_text(func_node.child_by_field_name("attribute"), source_bytes).strip().lower()
-                obj_root = obj_text.split(".")[-1].lower()
-                if method_text in _HTTP_DECORATOR_METHODS and (
-                    obj_root in _HTTP_CLIENT_OBJECTS or "client" in obj_root or "http" in obj_root
-                ):
-                    pos, kw = _parse_call_args(node, source_bytes)
-                    url_node = kw.get("url") or (pos[0] if pos else None)
-                    raw_url = _extract_string_literal(url_node, source_bytes)
-                    if raw_url:
-                        result.references.append(
-                            ParsedReference(
-                                source_qualified_name=owner_qname,
-                                ref_type="HTTP_CALL",
-                                raw_target=raw_url,
-                                http_method=method_text.upper(),
-                                normalized_route=normalize_route(method_text.upper(), raw_url),
-                                call_site_line=line_no,
-                            )
+    def _collect_calls(start_node: Node, owner_qname: str) -> None:
+        stack: list[Node] = [start_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "class_definition":
+                continue
+            if owner_qname == file_qname and node.type in (
+                "function_definition",
+                "decorated_definition",
+            ):
+                continue
+            if node.type == "call":
+                func_node = node.child_by_field_name("function")
+                callee = _node_text(func_node, source_bytes).strip()
+                line_no = node.start_point[0] + 1
+                if callee:
+                    result.references.append(
+                        ParsedReference(
+                            source_qualified_name=owner_qname,
+                            ref_type="CALL",
+                            raw_target=callee,
+                            call_site_line=line_no,
                         )
-        for ch in node.children:
-            _collect_calls(ch, owner_qname)
+                    )
+                # Detect Python HTTP client calls
+                if func_node is not None and func_node.type == "attribute":
+                    obj_text = _node_text(
+                        func_node.child_by_field_name("object"), source_bytes
+                    ).strip()
+                    method_text = (
+                        _node_text(func_node.child_by_field_name("attribute"), source_bytes)
+                        .strip()
+                        .lower()
+                    )
+                    obj_root = obj_text.split(".")[-1].lower()
+                    if method_text in _HTTP_DECORATOR_METHODS and (
+                        obj_root in _HTTP_CLIENT_OBJECTS
+                        or "client" in obj_root
+                        or "http" in obj_root
+                    ):
+                        pos, kw = _parse_call_args(node, source_bytes)
+                        url_node = kw.get("url") or (pos[0] if pos else None)
+                        raw_url = _extract_string_literal(url_node, source_bytes)
+                        if raw_url:
+                            result.references.append(
+                                ParsedReference(
+                                    source_qualified_name=owner_qname,
+                                    ref_type="HTTP_CALL",
+                                    raw_target=raw_url,
+                                    http_method=method_text.upper(),
+                                    normalized_route=normalize_route(method_text.upper(), raw_url),
+                                    call_site_line=line_no,
+                                )
+                            )
+            if node.children:
+                stack.extend(reversed(node.children))
 
     def _visit_imports(node: Node) -> None:
         line_no = node.start_point[0] + 1

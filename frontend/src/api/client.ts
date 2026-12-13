@@ -26,6 +26,39 @@ const BASE = '/api/v1';
 let accessToken: string | null = null;
 let refreshInFlight: Promise<AuthTokenResponse | null> | null = null;
 let onAuthFailure: (() => void) | null = null;
+let lastSyncedSession: AuthTokenResponse | null = null;
+
+type AuthBroadcastMessage =
+  | { type: 'refreshed'; session: AuthTokenResponse }
+  | { type: 'logged_out' };
+
+const authChannel: BroadcastChannel | null =
+  typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('repograph_auth') : null;
+
+if (authChannel) {
+  authChannel.onmessage = (event: MessageEvent<AuthBroadcastMessage>) => {
+    const msg = event.data;
+    if (!msg) return;
+    if (msg.type === 'refreshed' && msg.session?.access_token) {
+      accessToken = msg.session.access_token;
+      lastSyncedSession = msg.session;
+    } else if (msg.type === 'logged_out') {
+      accessToken = null;
+      lastSyncedSession = null;
+      if (onAuthFailure) {
+        onAuthFailure();
+      }
+    }
+  };
+}
+
+function broadcastAuth(msg: AuthBroadcastMessage): void {
+  try {
+    authChannel?.postMessage(msg);
+  } catch {
+    // ignore closed or unavailable channel
+  }
+}
 
 const SKIP_REFRESH_PATHS = new Set([
   '/auth/login',
@@ -37,6 +70,9 @@ const SKIP_REFRESH_PATHS = new Set([
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
+  if (!token) {
+    lastSyncedSession = null;
+  }
 }
 
 export function getAccessToken(): string | null {
@@ -60,12 +96,12 @@ async function parseErrorDetail(resp: Response): Promise<string> {
   return detail;
 }
 
-export async function refreshAccessToken(): Promise<AuthTokenResponse | null> {
-  if (refreshInFlight) {
-    return refreshInFlight;
-  }
-
-  refreshInFlight = (async () => {
+async function performLockedRefresh(): Promise<AuthTokenResponse | null> {
+  const tokenBefore = accessToken;
+  const runRefresh = async (): Promise<AuthTokenResponse | null> => {
+    if (accessToken && accessToken !== tokenBefore && lastSyncedSession) {
+      return lastSyncedSession;
+    }
     try {
       const resp = await fetch(`${BASE}/auth/refresh`, {
         method: 'POST',
@@ -74,18 +110,37 @@ export async function refreshAccessToken(): Promise<AuthTokenResponse | null> {
       });
       if (!resp.ok) {
         accessToken = null;
+        lastSyncedSession = null;
+        broadcastAuth({ type: 'logged_out' });
         return null;
       }
       const data = (await resp.json()) as AuthTokenResponse;
       accessToken = data.access_token;
+      lastSyncedSession = data;
+      broadcastAuth({ type: 'refreshed', session: data });
       return data;
     } catch {
       accessToken = null;
+      lastSyncedSession = null;
+      broadcastAuth({ type: 'logged_out' });
       return null;
-    } finally {
-      refreshInFlight = null;
     }
-  })();
+  };
+
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request('repograph_token_refresh', runRefresh);
+  }
+  return runRefresh();
+}
+
+export async function refreshAccessToken(): Promise<AuthTokenResponse | null> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  refreshInFlight = performLockedRefresh().finally(() => {
+    refreshInFlight = null;
+  });
 
   return refreshInFlight;
 }
@@ -165,6 +220,8 @@ export const apiClient = {
       await request<void>('/auth/logout', { method: 'POST' }, false);
     } finally {
       accessToken = null;
+      lastSyncedSession = null;
+      broadcastAuth({ type: 'logged_out' });
     }
   },
 
@@ -235,28 +292,37 @@ export const apiClient = {
     }),
 
   // Symbols & Graph
-  searchSymbols: (params: { q: string; repoId?: string | null; type?: string | null }) => {
+  searchSymbols: (params: {
+    q: string;
+    repoId?: string | null;
+    type?: string | null;
+    signal?: AbortSignal;
+  }) => {
     const qs = new URLSearchParams();
     qs.set('q', params.q);
     if (params.repoId) qs.set('repo_id', params.repoId);
     if (params.type) qs.set('type', params.type);
     qs.set('limit', '30');
-    return request<SymbolSearchItem[]>(`/symbols/search?${qs.toString()}`);
+    return request<SymbolSearchItem[]>(`/symbols/search?${qs.toString()}`, {
+      signal: params.signal,
+    });
   },
 
-  getSymbolSource: (nodeId: string) => request<SymbolSourceResponse>(`/symbols/${nodeId}/source`),
+  getSymbolSource: (nodeId: string, signal?: AbortSignal) =>
+    request<SymbolSourceResponse>(`/symbols/${nodeId}/source`, { signal }),
 
-  getOverviewGraph: (repoId?: string | null) => {
+  getOverviewGraph: (repoId?: string | null, signal?: AbortSignal) => {
     const qs = new URLSearchParams();
     if (repoId) qs.set('repo_id', repoId);
     qs.set('limit', '120');
-    return request<GraphSubgraphResponse>(`/graph/overview?${qs.toString()}`);
+    return request<GraphSubgraphResponse>(`/graph/overview?${qs.toString()}`, { signal });
   },
 
   getBlastRadius: (params: {
     nodeId: string;
     direction: BlastDirection;
     depth: number;
+    signal?: AbortSignal;
   }) => {
     const qs = new URLSearchParams({
       node_id: params.nodeId,
@@ -264,25 +330,47 @@ export const apiClient = {
       depth: String(params.depth),
       max_nodes: '250',
     });
-    return request<GraphSubgraphResponse>(`/graph/blast-radius?${qs.toString()}`);
+    return request<GraphSubgraphResponse>(`/graph/blast-radius?${qs.toString()}`, {
+      signal: params.signal,
+    });
   },
 
   // Diagnostics & AI
-  getOrphans: (repoId?: string | null) => {
+  getOrphans: (
+    repoId?: string | null,
+    opts?: { limit?: number; offset?: number; signal?: AbortSignal }
+  ) => {
     const qs = new URLSearchParams();
     if (repoId) qs.set('repo_id', repoId);
+    if (opts?.limit !== undefined) qs.set('limit', String(opts.limit));
+    if (opts?.offset !== undefined) qs.set('offset', String(opts.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<OrphansResponse>(`/diagnostics/orphans${suffix}`);
+    return request<OrphansResponse>(`/diagnostics/orphans${suffix}`, { signal: opts?.signal });
   },
 
-  getCycles: (repoId?: string | null) => {
+  getCycles: (
+    repoId?: string | null,
+    opts?: { limit?: number; offset?: number; signal?: AbortSignal }
+  ) => {
     const qs = new URLSearchParams();
     if (repoId) qs.set('repo_id', repoId);
+    if (opts?.limit !== undefined) qs.set('limit', String(opts.limit));
+    if (opts?.offset !== undefined) qs.set('offset', String(opts.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<CyclesResponse>(`/diagnostics/cycles${suffix}`);
+    return request<CyclesResponse>(`/diagnostics/cycles${suffix}`, { signal: opts?.signal });
   },
 
-  getBridges: () => request<BridgesResponse>('/diagnostics/bridges'),
+  getBridges: (
+    repoId?: string | null,
+    opts?: { limit?: number; offset?: number; signal?: AbortSignal }
+  ) => {
+    const qs = new URLSearchParams();
+    if (repoId) qs.set('repo_id', repoId);
+    if (opts?.limit !== undefined) qs.set('limit', String(opts.limit));
+    if (opts?.offset !== undefined) qs.set('offset', String(opts.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<BridgesResponse>(`/diagnostics/bridges${suffix}`, { signal: opts?.signal });
+  },
 
   generateImpactBrief: (params: {
     nodeId: string;

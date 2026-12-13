@@ -167,9 +167,15 @@ export interface DeadSymbolItem {
   end_line: number;
 }
 
+export type DiagTab = 'bridges' | 'orphans' | 'dead' | 'cycles';
+
 export interface OrphansResponse {
   orphaned_endpoints: OrphanEndpointItem[];
   dead_symbols: DeadSymbolItem[];
+  total_orphaned_endpoints?: number;
+  total_dead_symbols?: number;
+  has_more_endpoints?: boolean;
+  has_more_dead_symbols?: boolean;
 }
 
 export interface CycleNodeItem {
@@ -189,6 +195,8 @@ export interface CycleItem {
 
 export interface CyclesResponse {
   cycles: CycleItem[];
+  total_cycles?: number;
+  has_more?: boolean;
 }
 
 export interface BridgeNodeSummary {
@@ -216,6 +224,8 @@ export interface BridgeItem {
 
 export interface BridgesResponse {
   bridges: BridgeItem[];
+  total_bridges?: number;
+  has_more?: boolean;
 }
 
 export interface ImpactedRepoSummary {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -7,12 +8,17 @@ from uuid import UUID
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
+from redis.exceptions import RedisError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.database import get_async_session
+from app.core.redis_client import get_shared_redis_client
 from app.core.security import decode_access_token, hash_token
 from app.models.auth import ApiKey, User
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -56,7 +62,26 @@ async def _authenticate_api_key(
     if not user.is_active:
         raise _unauthorized("User account is inactive")
 
-    if api_key.last_used_at is None or (now - api_key.last_used_at) > timedelta(seconds=60):
+    should_touch = False
+    redis_client = get_shared_redis_client(get_settings())
+    if redis_client is not None:
+        try:
+            should_touch = bool(
+                await redis_client.set(f"api_key:touch:{api_key.id}", "1", ex=60, nx=True)
+            )
+        except (RedisError, OSError, TimeoutError) as exc:
+            logger.debug("API key Redis touch throttle fallback: %s", exc)
+            should_touch = (
+                api_key.last_used_at is None
+                or (now - api_key.last_used_at) > timedelta(seconds=60)
+            )
+    else:
+        should_touch = (
+            api_key.last_used_at is None
+            or (now - api_key.last_used_at) > timedelta(seconds=60)
+        )
+
+    if should_touch:
         await session.execute(
             update(ApiKey).where(ApiKey.id == api_key.id).values(last_used_at=now)
         )

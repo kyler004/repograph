@@ -1,0 +1,9 @@
+services:
+  api:
+    ports: !reset []
+    deploy:
+      replicas: 2
+
+  worker:
+    deploy:
+      replicas: 2

@@ -98,7 +98,7 @@ def prepare_seed_git_repo(repo_name: str, fixture_subdir: str) -> str:
             str(ROOT_DIR / "docker-compose.yml"),
             "exec",
             "-T",
-            "api",
+            "worker",
             "sh",
             "-c",
             f"rm -rf {container_seed_dir} && mkdir -p {container_seed_dir}",
@@ -113,7 +113,7 @@ def prepare_seed_git_repo(repo_name: str, fixture_subdir: str) -> str:
             str(ROOT_DIR / "docker-compose.yml"),
             "cp",
             f"{local_fixture}/.",
-            f"api:{container_seed_dir}",
+            f"worker:{container_seed_dir}",
         ],
         check=True,
     )
@@ -125,7 +125,7 @@ def prepare_seed_git_repo(repo_name: str, fixture_subdir: str) -> str:
             str(ROOT_DIR / "docker-compose.yml"),
             "exec",
             "-T",
-            "api",
+            "worker",
             "sh",
             "-c",
             (

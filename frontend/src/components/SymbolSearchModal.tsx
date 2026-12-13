@@ -44,6 +44,7 @@ export function SymbolSearchModal({
 
   useEffect(() => {
     if (!open) return;
+    const controller = new AbortController();
     let cancelled = false;
     const timer = setTimeout(async () => {
       setLoading(true);
@@ -52,13 +53,16 @@ export function SymbolSearchModal({
           q: query,
           repoId: repoFilter || null,
           type: typeFilter || null,
+          signal: controller.signal,
         });
         if (!cancelled) {
           setResults(items);
           setActiveIndex(0);
         }
-      } catch {
-        if (!cancelled) setResults([]);
+      } catch (err) {
+        if (!cancelled && (err as { name?: string })?.name !== 'AbortError') {
+          setResults([]);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -67,6 +71,7 @@ export function SymbolSearchModal({
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [open, query, repoFilter, typeFilter]);
 

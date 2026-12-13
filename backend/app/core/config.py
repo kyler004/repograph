@@ -36,6 +36,10 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "postgresql+asyncpg://repograph:repograph@localhost:5432/repograph"
     SYNC_DATABASE_URL: str = "postgresql+psycopg://repograph:repograph@localhost:5432/repograph"
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=100)
+    DB_MAX_OVERFLOW: int = Field(default=10, ge=0, le=200)
+    SYNC_DB_POOL_SIZE: int = Field(default=3, ge=1, le=50)
+    SYNC_DB_MAX_OVERFLOW: int = Field(default=5, ge=0, le=100)
     REDIS_URL: str = "redis://localhost:6379/0"
 
     REPO_STORAGE_DIR: str = "/var/data/repograph/repos"
@@ -47,6 +51,11 @@ class Settings(BaseSettings):
     GIT_COMMAND_TIMEOUT_SECONDS: int = 120
     INDEX_TASK_SOFT_TIME_LIMIT_SECONDS: int = 300
     INDEX_TASK_TIME_LIMIT_SECONDS: int = 360
+    INDEX_MAX_FILE_BYTES: int = Field(default=524_288, ge=1024, le=10_485_760)
+    STALE_RUN_GRACE_SECONDS: int = Field(default=60, ge=10, le=3600)
+    REFRESH_TOKEN_RETENTION_DAYS: int = Field(default=7, ge=1, le=365)
+    INDEX_RUN_RETENTION_DAYS: int = Field(default=30, ge=1, le=365)
+    INDEX_RUN_KEEP_MIN_PER_REPO: int = Field(default=20, ge=1, le=500)
 
     CELERY_TASK_ALWAYS_EAGER: bool = False
     GEMINI_API_KEY: str | None = None
@@ -67,8 +76,19 @@ class Settings(BaseSettings):
     ALLOW_SELF_REGISTRATION: bool = False
     BOOTSTRAP_ADMIN_EMAIL: str | None = None
     BOOTSTRAP_ADMIN_PASSWORD: str | None = None
+    ENABLE_API_DOCS: bool | None = None
+
+    AUTH_RATE_LIMIT_PER_MINUTE: int = Field(default=30, ge=1, le=10_000)
+    WEBHOOK_RATE_LIMIT_PER_MINUTE: int = Field(default=120, ge=1, le=10_000)
+    API_RATE_LIMIT_PER_MINUTE: int = Field(default=300, ge=1, le=100_000)
+    DIAGNOSTICS_CACHE_TTL_SECONDS: int = Field(default=60, ge=0, le=3600)
 
     CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://localhost:5173"]
+
+    def should_enable_docs(self) -> bool:
+        if self.ENABLE_API_DOCS is not None:
+            return self.ENABLE_API_DOCS
+        return self.APP_ENV.lower() != "production"
 
     @field_validator("AI_PROVIDER", mode="before")
     @classmethod
@@ -141,6 +161,10 @@ class Settings(BaseSettings):
             if self.ALLOW_LOCAL_GIT_URLS:
                 raise RuntimeError(
                     "APP_ENV=production forbids ALLOW_LOCAL_GIT_URLS=true."
+                )
+            if not self.COOKIE_SECURE:
+                raise RuntimeError(
+                    "APP_ENV=production requires COOKIE_SECURE=true."
                 )
 
     def resolve_antigravity_dir(self) -> Path:

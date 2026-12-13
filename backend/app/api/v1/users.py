@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,10 +64,11 @@ async def create_user(
             detail=f"User with email '{email_norm}' already exists.",
         )
 
+    pw_hash = await anyio.to_thread.run_sync(hash_password, payload.password)
     user = User(
         email=email_norm,
         display_name=payload.display_name.strip(),
-        password_hash=hash_password(payload.password),
+        password_hash=pw_hash,
         role=payload.role,
         auth_provider="local",
         is_active=True,
@@ -105,7 +107,7 @@ async def update_user(
     if payload.is_active is not None:
         user.is_active = payload.is_active
     if payload.password is not None:
-        user.password_hash = hash_password(payload.password)
+        user.password_hash = await anyio.to_thread.run_sync(hash_password, payload.password)
 
     if payload.is_active is False or payload.password is not None:
         now = datetime.now(timezone.utc)

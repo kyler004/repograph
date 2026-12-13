@@ -1,39 +1,74 @@
-import { useState } from 'react';
 import {
   RiAlertLine,
   RiGitCommitLine,
   RiLinkM,
+  RiLoader4Line,
   RiLoopLeftLine,
 } from '@remixicon/react';
-import type { BridgeItem, CycleItem, DeadSymbolItem, OrphanEndpointItem } from '../types/api';
-
-type DiagTab = 'bridges' | 'orphans' | 'dead' | 'cycles';
+import type {
+  BridgeItem,
+  CycleItem,
+  DeadSymbolItem,
+  DiagTab,
+  OrphanEndpointItem,
+} from '../types/api';
+import { Button } from './ui';
 
 interface DiagnosticsPanelProps {
+  activeTab: DiagTab;
+  onTabChange: (tab: DiagTab) => void;
   bridges: BridgeItem[];
   orphanedEndpoints: OrphanEndpointItem[];
   deadSymbols: DeadSymbolItem[];
   cycles: CycleItem[];
+  totalBridges?: number;
+  totalOrphanedEndpoints?: number;
+  totalDeadSymbols?: number;
+  totalCycles?: number;
+  hasMoreBridges?: boolean;
+  hasMoreOrphans?: boolean;
+  hasMoreDead?: boolean;
+  hasMoreCycles?: boolean;
+  loading?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: (tab: DiagTab) => void;
   selectedNodeId: string | null;
   onSelectNodeId: (nodeId: string) => void;
 }
 
 export function DiagnosticsPanel({
+  activeTab,
+  onTabChange,
   bridges,
   orphanedEndpoints,
   deadSymbols,
   cycles,
+  totalBridges,
+  totalOrphanedEndpoints,
+  totalDeadSymbols,
+  totalCycles,
+  hasMoreBridges = false,
+  hasMoreOrphans = false,
+  hasMoreDead = false,
+  hasMoreCycles = false,
+  loading = false,
+  loadingMore = false,
+  onLoadMore,
   selectedNodeId,
   onSelectNodeId,
 }: DiagnosticsPanelProps) {
-  const [activeTab, setActiveTab] = useState<DiagTab>('bridges');
-
   const tabs: Array<{ id: DiagTab; label: string; count: number }> = [
-    { id: 'bridges', label: 'Bridges', count: bridges.length },
-    { id: 'orphans', label: 'Orphans', count: orphanedEndpoints.length },
-    { id: 'dead', label: 'Dead Code', count: deadSymbols.length },
-    { id: 'cycles', label: 'Cycles', count: cycles.length },
+    { id: 'bridges', label: 'Bridges', count: totalBridges ?? bridges.length },
+    { id: 'orphans', label: 'Orphans', count: totalOrphanedEndpoints ?? orphanedEndpoints.length },
+    { id: 'dead', label: 'Dead Code', count: totalDeadSymbols ?? deadSymbols.length },
+    { id: 'cycles', label: 'Cycles', count: totalCycles ?? cycles.length },
   ];
+
+  const showLoadMore =
+    (activeTab === 'bridges' && hasMoreBridges) ||
+    (activeTab === 'orphans' && hasMoreOrphans) ||
+    (activeTab === 'dead' && hasMoreDead) ||
+    (activeTab === 'cycles' && hasMoreCycles);
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -49,7 +84,7 @@ export function DiagnosticsPanel({
                 key={tab.id}
                 id={`diag-tab-${tab.id}`}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => onTabChange(tab.id)}
                 className={`px-2 py-1.5 rounded-[var(--radius-sm)] text-[11px] font-medium flex items-center justify-between transition-colors cursor-pointer border ${
                   active
                     ? 'bg-cobalt-600/20 text-ink-primary border-cobalt-400/30'
@@ -73,7 +108,14 @@ export function DiagnosticsPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
-        {activeTab === 'bridges' && (
+        {loading && (
+          <div className="px-2 py-6 flex items-center justify-center gap-2 text-xs text-ink-muted">
+            <RiLoader4Line className="w-3.5 h-3.5 animate-spin text-cobalt-300" />
+            <span>Loading diagnostics...</span>
+          </div>
+        )}
+
+        {!loading && activeTab === 'bridges' && (
           <>
             {bridges.length === 0 && (
               <div className="px-2 py-6 text-center text-xs text-ink-muted">
@@ -111,7 +153,7 @@ export function DiagnosticsPanel({
           </>
         )}
 
-        {activeTab === 'orphans' && (
+        {!loading && activeTab === 'orphans' && (
           <>
             {orphanedEndpoints.length === 0 && (
               <div className="px-2 py-6 text-center text-xs text-ink-muted">
@@ -145,7 +187,7 @@ export function DiagnosticsPanel({
           </>
         )}
 
-        {activeTab === 'dead' && (
+        {!loading && activeTab === 'dead' && (
           <>
             {deadSymbols.length === 0 && (
               <div className="px-2 py-6 text-center text-xs text-ink-muted">
@@ -178,7 +220,7 @@ export function DiagnosticsPanel({
           </>
         )}
 
-        {activeTab === 'cycles' && (
+        {!loading && activeTab === 'cycles' && (
           <>
             {cycles.length === 0 && (
               <div className="px-2 py-6 text-center text-xs text-ink-muted">
@@ -219,6 +261,20 @@ export function DiagnosticsPanel({
               </div>
             ))}
           </>
+        )}
+
+        {!loading && showLoadMore && onLoadMore && (
+          <div className="pt-2 flex justify-center">
+            <Button
+              variant="ghost"
+              size="xs"
+              loading={loadingMore}
+              onClick={() => onLoadMore(activeTab)}
+              className="w-full"
+            >
+              Load more
+            </Button>
+          </div>
         )}
       </div>
     </div>

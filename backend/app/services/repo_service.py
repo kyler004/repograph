@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+import anyio
 from fastapi import HTTPException, status
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.crypto import encrypt_secret
 from app.core.git_url import canonicalize_git_url, validate_git_url_network
 from app.indexer.git_sync import GitWorkspaceManager
 from app.indexer.tasks import index_repository_task
-from app.models.graph import GraphEdge, GraphNode
 from app.models.repository import IndexRun, Repository
 from app.schemas.repo import RepoOut, RepoUpdate
 
@@ -42,70 +44,40 @@ def build_repo_out(
     )
 
 
-def _repo_counts_query(repo_id: UUID | None = None) -> Select[tuple[Repository, int, int, int]]:
-    node_counts_stmt = select(
-        GraphNode.repo_id.label("repo_id"),
-        func.count(GraphNode.id).label("node_count"),
-        func.count(case((GraphNode.node_type == "api_endpoint", GraphNode.id))).label(
-            "endpoint_count"
-        ),
-    )
-    if repo_id is not None:
-        node_counts_stmt = node_counts_stmt.where(GraphNode.repo_id == repo_id)
-    node_counts = node_counts_stmt.group_by(GraphNode.repo_id).subquery()
-
-    edge_counts_stmt = (
-        select(
-            GraphNode.repo_id.label("repo_id"),
-            func.count(GraphEdge.id).label("edge_count"),
-        )
-        .select_from(GraphEdge)
-        .join(GraphNode, GraphNode.id == GraphEdge.source_node_id)
-    )
-    if repo_id is not None:
-        edge_counts_stmt = edge_counts_stmt.where(GraphNode.repo_id == repo_id)
-    edge_counts = edge_counts_stmt.group_by(GraphNode.repo_id).subquery()
-
-    stmt = (
-        select(
-            Repository,
-            func.coalesce(node_counts.c.node_count, 0).label("node_count"),
-            func.coalesce(edge_counts.c.edge_count, 0).label("edge_count"),
-            func.coalesce(node_counts.c.endpoint_count, 0).label("endpoint_count"),
-        )
-        .outerjoin(node_counts, node_counts.c.repo_id == Repository.id)
-        .outerjoin(edge_counts, edge_counts.c.repo_id == Repository.id)
-    )
-    if repo_id is not None:
-        stmt = stmt.where(Repository.id == repo_id)
-    else:
-        stmt = stmt.order_by(Repository.created_at.asc())
-    return stmt
-
-
 async def list_repositories_with_counts(session: AsyncSession) -> list[RepoOut]:
-    rows = (await session.execute(_repo_counts_query())).all()
+    repos = list(
+        (
+            await session.scalars(
+                select(Repository)
+                .order_by(Repository.created_at.asc())
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+    )
     return [
         build_repo_out(
             repo,
-            node_count=int(node_count),
-            edge_count=int(edge_count),
-            endpoint_count=int(endpoint_count),
+            node_count=int(repo.node_count or 0),
+            edge_count=int(repo.edge_count or 0),
+            endpoint_count=int(repo.endpoint_count or 0),
         )
-        for repo, node_count, edge_count, endpoint_count in rows
+        for repo in repos
     ]
 
 
 async def get_repository_out(session: AsyncSession, repo_id: UUID) -> RepoOut | None:
-    row = (await session.execute(_repo_counts_query(repo_id=repo_id))).first()
-    if row is None:
+    repo = await session.scalar(
+        select(Repository)
+        .where(Repository.id == repo_id)
+        .execution_options(populate_existing=True)
+    )
+    if repo is None:
         return None
-    repo, node_count, edge_count, endpoint_count = row
     return build_repo_out(
         repo,
-        node_count=int(node_count),
-        edge_count=int(edge_count),
-        endpoint_count=int(endpoint_count),
+        node_count=int(repo.node_count or 0),
+        edge_count=int(repo.edge_count or 0),
+        endpoint_count=int(repo.endpoint_count or 0),
     )
 
 
@@ -119,6 +91,20 @@ async def enqueue_index_run(
     refresh_after_dispatch: bool = False,
     dispatch_fn: Callable[[str, str, bool], Any] | None = None,
 ) -> IndexRun:
+    settings = get_settings()
+    if not force_full and not settings.CELERY_TASK_ALWAYS_EAGER:
+        existing_queued = await session.scalar(
+            select(IndexRun)
+            .where(
+                IndexRun.repo_id == repo.id,
+                IndexRun.status == "queued",
+            )
+            .order_by(IndexRun.started_at.desc())
+            .limit(1)
+        )
+        if existing_queued is not None:
+            return existing_queued
+
     run = IndexRun(repo_id=repo.id, trigger=trigger, status="queued")
     session.add(run)
     if mark_indexing:
@@ -129,7 +115,31 @@ async def enqueue_index_run(
     repo_id_val = repo.id
     run_id_val = run.id
     task_dispatch = dispatch_fn or index_repository_task.delay
-    task_dispatch(str(repo_id_val), str(run_id_val), force_full)
+
+    if settings.CELERY_TASK_ALWAYS_EAGER:
+        task_dispatch(str(repo_id_val), str(run_id_val), force_full)
+    else:
+        try:
+            await anyio.to_thread.run_sync(
+                task_dispatch, str(repo_id_val), str(run_id_val), force_full
+            )
+        except Exception as exc:
+            err_msg = f"Failed to enqueue indexing job: {exc}"[:1000]
+            now = datetime.now(timezone.utc)
+            run_row = await session.get(IndexRun, run_id_val)
+            if run_row is not None:
+                run_row.status = "failed"
+                run_row.error_message = err_msg
+                run_row.finished_at = now
+            repo_row = await session.get(Repository, repo_id_val)
+            if repo_row is not None:
+                repo_row.status = "failed"
+                repo_row.last_error = err_msg
+            await session.commit()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Task queue unavailable; indexing job could not be queued.",
+            ) from exc
 
     if refresh_after_dispatch:
         session.expire_all()
@@ -144,7 +154,7 @@ async def delete_repository_and_workspace(
     repo_id = repo.id
     await session.delete(repo)
     await session.commit()
-    GitWorkspaceManager().delete_workspace(repo_id)
+    await anyio.to_thread.run_sync(GitWorkspaceManager().delete_workspace, repo_id)
 
 
 async def update_repository(
@@ -181,7 +191,7 @@ async def update_repository(
     source_changed = False
     if payload.git_url is not None:
         try:
-            validate_git_url_network(payload.git_url)
+            await anyio.to_thread.run_sync(validate_git_url_network, payload.git_url)
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -236,7 +246,7 @@ async def update_repository(
     await session.commit()
 
     if source_changed:
-        GitWorkspaceManager().delete_workspace(repo_id_val)
+        await anyio.to_thread.run_sync(GitWorkspaceManager().delete_workspace, repo_id_val)
 
     if payload.reindex:
         repo_ref = await session.get(Repository, repo_id_val)

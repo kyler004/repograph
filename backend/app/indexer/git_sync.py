@@ -117,6 +117,7 @@ class GitWorkspaceManager:
                     branch=branch,
                     depth=1,
                     single_branch=True,
+                    kill_after_timeout=timeout,
                 )
                 clear_keys = {k: None for k in git_env if k.startswith("GIT_CONFIG_")}
                 if clear_keys:

@@ -148,7 +148,7 @@ async def load_impact_brief_context(
                 select(
                     Repository.id,
                     Repository.last_indexed_commit,
-                    Repository.updated_at,
+                    Repository.status,
                 ).where(Repository.id.in_(repo_ids))
             )
         ).all()
@@ -157,9 +157,9 @@ async def load_impact_brief_context(
                 (
                     str(r_id),
                     commit_sha,
-                    updated_at.isoformat() if updated_at is not None else None,
+                    repo_status,
                 )
-                for r_id, commit_sha, updated_at in repo_rows
+                for r_id, commit_sha, repo_status in repo_rows
             ],
             key=lambda item: item[0],
         )

@@ -410,8 +410,11 @@ def resolve_intra_repo_references(
         return 0
 
     rows = list(edges_to_insert.values())
-    stmt = pg_insert(GraphEdge).values(rows).on_conflict_do_nothing(
-        constraint="uq_graph_edges_src_tgt_type_line"
-    )
-    session.execute(stmt)
+    chunk_size = 1000
+    for idx in range(0, len(rows), chunk_size):
+        chunk = rows[idx : idx + chunk_size]
+        stmt = pg_insert(GraphEdge).values(chunk).on_conflict_do_nothing(
+            constraint="uq_graph_edges_src_tgt_type_line"
+        )
+        session.execute(stmt)
     return len(rows)

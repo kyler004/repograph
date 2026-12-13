@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import math
+import secrets
 import time
 from collections import deque
 from collections.abc import AsyncIterator
@@ -185,10 +186,75 @@ async def check_ai_rate_limit(user_id: UUID | str) -> None:
     _check_memory_rate_limit(key, limit)
 
 
+_LLM_SLOT_ACQUIRE_LUA = """
+redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", tonumber(ARGV[1]))
+local count = redis.call("ZCARD", KEYS[1])
+if count < tonumber(ARGV[2]) then
+    redis.call("ZADD", KEYS[1], tonumber(ARGV[3]), ARGV[4])
+    redis.call("EXPIRE", KEYS[1], tonumber(ARGV[5]))
+    return 1
+end
+return 0
+"""
+
+
 @asynccontextmanager
 async def acquire_llm_slot(wait_timeout: float = 2.0) -> AsyncIterator[None]:
     settings = get_settings()
     limit = settings.AI_MAX_CONCURRENT_REQUESTS
+    redis_client = get_ai_redis_client(settings)
+
+    if redis_client is not None and callable(getattr(redis_client, "zrem", None)):
+        slot_key = "ai:llm:slots:v1"
+        lease_seconds = max(10, int(settings.AI_TIMEOUT_SECONDS) + 15)
+        ttl_seconds = lease_seconds + 5
+        token = secrets.token_hex(16)
+        deadline = time.monotonic() + wait_timeout
+        acquired_distributed = False
+        redis_failed = False
+
+        while True:
+            now_ts = time.time()
+            expire_at = now_ts + lease_seconds
+            try:
+                res = await redis_client.eval(
+                    _LLM_SLOT_ACQUIRE_LUA,
+                    1,
+                    slot_key,
+                    now_ts,
+                    limit,
+                    expire_at,
+                    token,
+                    ttl_seconds,
+                )
+                if int(res) == 1:
+                    acquired_distributed = True
+                    break
+            except (RedisError, OSError, TimeoutError, ValueError, TypeError) as exc:
+                _warn_redis_throttled(
+                    "Redis AI concurrency limiter unavailable; using local semaphore fallback",
+                    exc,
+                )
+                redis_failed = True
+                break
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AIConcurrencyLimitError("AI LLM concurrency limit reached")
+            await asyncio.sleep(min(0.05, max(0.005, remaining)))
+
+        if acquired_distributed:
+            try:
+                yield
+            finally:
+                try:
+                    await redis_client.zrem(slot_key, token)
+                except (RedisError, OSError, TimeoutError) as exc:
+                    _warn_redis_throttled("Failed releasing Redis AI concurrency slot", exc)
+            return
+        if not redis_failed:
+            raise AIConcurrencyLimitError("AI LLM concurrency limit reached")
+
     loop_id = id(asyncio.get_running_loop())
     sem_key = (loop_id, limit)
 

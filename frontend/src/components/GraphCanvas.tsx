@@ -209,19 +209,43 @@ export function GraphCanvas({
 
     cyRef.current = cy;
 
-    // Subtle animated dash offset for cross-repo edges
+    // Subtle animated dash offset for cross-repo edges (pause when hidden or dense)
     let offset = 0;
-    const interval = window.setInterval(() => {
-      if (!cyRef.current) return;
-      const crossEdges = cyRef.current.edges('[isCrossRepo = 1]');
-      if (crossEdges.length > 0) {
-        offset = (offset - 1) % 22;
-        crossEdges.style('line-dash-offset', offset);
+    let intervalId: number | null = null;
+
+    const startTicker = () => {
+      if (intervalId !== null || document.hidden) return;
+      intervalId = window.setInterval(() => {
+        if (!cyRef.current || document.hidden) return;
+        const crossEdges = cyRef.current.edges('[isCrossRepo = 1]');
+        if (crossEdges.length > 0 && crossEdges.length <= 50) {
+          offset = (offset - 1) % 22;
+          crossEdges.style('line-dash-offset', offset);
+        }
+      }, 90);
+    };
+
+    const stopTicker = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
       }
-    }, 90);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopTicker();
+      } else {
+        startTicker();
+      }
+    };
+
+    startTicker();
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      window.clearInterval(interval);
+      stopTicker();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       cy.destroy();
       cyRef.current = null;
     };

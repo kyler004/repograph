@@ -26,6 +26,8 @@ os.environ.setdefault(
 from app.core.celery_app import celery_app  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.database import AsyncSessionLocal, SyncSessionLocal, async_engine  # noqa: E402
+from app.core.rate_limit import reset_rate_limiter_state  # noqa: E402
+from app.core.redis_client import reset_shared_redis_client  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.ai.guardrails import reset_ai_guardrails_state  # noqa: E402
 from app.services.impact_brief_service import clear_spec_cache  # noqa: E402
@@ -72,6 +74,8 @@ def clean_db(ensure_schema: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     get_settings.cache_clear()
     clear_spec_cache()
     reset_ai_guardrails_state()
+    reset_rate_limiter_state()
+    reset_shared_redis_client()
     celery_app.conf.task_always_eager = True
 
     with SyncSessionLocal() as session:
@@ -83,6 +87,8 @@ def clean_db(ensure_schema: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     get_settings.cache_clear()
     clear_spec_cache()
     reset_ai_guardrails_state()
+    reset_rate_limiter_state()
+    reset_shared_redis_client()
 
 
 @pytest.fixture
