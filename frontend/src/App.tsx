@@ -11,7 +11,7 @@ import { SymbolSearchModal } from './components/SymbolSearchModal';
 import { TopNavBar } from './components/TopNavBar';
 import { AlertBanner } from './components/ui';
 import { useAuth } from './context/AuthContext';
-import { AuthPage } from './pages/AuthPage';
+import { replaceRoute } from './utils/navigation';
 import type {
   BlastDirection,
   BlastRadiusMetrics,
@@ -342,6 +342,12 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [user]);
 
+  useEffect(() => {
+    if (!authLoading && !user) {
+      replaceRoute('/login');
+    }
+  }, [authLoading, user]);
+
   if (authLoading) {
     return (
       <div className="h-screen w-screen bg-canvas text-ink-primary flex items-center justify-center">
@@ -354,8 +360,13 @@ export function App() {
   }
 
   if (!user) {
-    return <AuthPage />;
+    return null;
   }
+
+  const handleLogout = async () => {
+    await logout();
+    replaceRoute('/login');
+  };
 
   const handleFocusNode = (nodeId: string) => {
     setFocusedNodeId(nodeId);
@@ -407,7 +418,7 @@ export function App() {
         onOpenSearch={() => setSearchOpen(true)}
         onOpenAddRepo={() => setAddRepoOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
-        onLogout={logout}
+        onLogout={handleLogout}
       />
 
       {bannerError && (

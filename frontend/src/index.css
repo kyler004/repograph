@@ -180,3 +180,41 @@ input[type='range'].rg-slider::-webkit-slider-thumb:hover {
 .shiki-code-container code {
   display: block;
 }
+
+/* Smooth hash scrolling with reduced-motion safeguard */
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* Architectural dot-grid backdrop for hero & interactive graph playground */
+.rg-dot-grid {
+  background-image: radial-gradient(rgba(232, 238, 252, 0.06) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Cross-repo CALLS_API edge flow animation */
+@keyframes rg-dash-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.rg-cross-repo-edge {
+  animation: rg-dash-flow 1.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rg-cross-repo-edge {
+    animation: none;
+  }
+}
+

@@ -7,6 +7,7 @@ import {
 } from '@remixicon/react';
 import type { AuthUser, RepoItem } from '../types/api';
 import { getRepoColor } from '../utils/graphTheme';
+import { navigate } from '../utils/navigation';
 import { Badge, Button, Kbd } from './ui';
 
 interface TopNavBarProps {
@@ -36,7 +37,12 @@ export function TopNavBar({
   return (
     <header className="h-13 shrink-0 border-b border-border-hairline bg-shell px-4 flex items-center justify-between gap-4">
       <div className="flex items-center gap-4 min-w-0">
-        <div className="flex items-center gap-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          title="Back to RepoGraph home"
+          className="flex items-center gap-2.5 shrink-0 text-left rounded-[7px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt-400/70 cursor-pointer hover:opacity-90 transition-opacity"
+        >
           <div className="w-7 h-7 rounded-[7px] bg-cobalt-600 border border-cobalt-400/40 flex items-center justify-center text-navy-50 shadow-[var(--shadow-button)]">
             <RiGitRepositoryCommitsFill className="w-3.5 h-3.5" />
           </div>
@@ -48,7 +54,7 @@ export function TopNavBar({
               v1.0
             </span>
           </div>
-        </div>
+        </button>
 
         <div className="h-4 w-px bg-border-hairline hidden sm:block shrink-0" />
 

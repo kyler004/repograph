@@ -62,6 +62,7 @@ import {
   SURFACE_LAYERS,
   type ScaleStep,
 } from '../styles/designTokens';
+import { navigate } from '../utils/navigation';
 
 type RemixIconComponent = ComponentType<{ className?: string }>;
 
@@ -260,8 +261,7 @@ export function DesignSystemPage() {
   }, [iconFilter, iconQuery]);
 
   const navigateHome = () => {
-    window.history.pushState({}, '', '/');
-    window.dispatchEvent(new PopStateEvent('popstate'));
+    navigate('/app');
   };
 
   const copyCssSnippet = () => {
@@ -288,7 +288,12 @@ export function DesignSystemPage() {
       {/* Quiet Left Navigation Rail */}
       <aside className="hidden lg:flex w-[224px] shrink-0 sticky top-0 h-screen flex-col border-r border-border-hairline bg-canvas">
         <div className="px-6 pt-7 pb-6">
-          <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            title="Back to RepoGraph home"
+            className="flex items-center gap-2.5 text-left rounded-[7px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cobalt-400/70 cursor-pointer hover:opacity-90 transition-opacity"
+          >
             <div className="w-7 h-7 rounded-[7px] bg-cobalt-600 border border-cobalt-400/40 flex items-center justify-center text-navy-50 relative">
               <RiGitRepositoryCommitsFill className="w-4 h-4" />
               <span className="w-2 h-2 rounded-full bg-signal-400 ring-2 ring-canvas absolute -bottom-0.5 -right-0.5" />
@@ -301,7 +306,7 @@ export function DesignSystemPage() {
                 Design System
               </div>
             </div>
-          </div>
+          </button>
         </div>
 
         <nav aria-label="Design System Sections" className="flex-1 px-4 space-y-0.5 overflow-y-auto">
@@ -360,12 +365,16 @@ export function DesignSystemPage() {
       <main className="flex-1 min-w-0">
         {/* Mobile Header (desktop relies on quiet left rail) */}
         <header className="lg:hidden sticky top-0 z-30 h-13 px-5 border-b border-border-hairline bg-canvas/90 backdrop-blur-md flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="flex items-center gap-2 cursor-pointer hover:opacity-90 transition-opacity"
+          >
             <span className="w-6 h-6 rounded-[6px] bg-cobalt-600 text-navy-50 inline-flex items-center justify-center">
               <RiGitRepositoryCommitsFill className="w-3.5 h-3.5" />
             </span>
             <span className="text-xs font-semibold text-ink-primary">RepoGraph / Design</span>
-          </div>
+          </button>
           <Button size="xs" variant="outline" onClick={navigateHome}>
             Explorer
           </Button>
