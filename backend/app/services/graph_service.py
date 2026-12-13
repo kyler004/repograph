@@ -539,7 +539,7 @@ async def search_symbols(
                     results.append(_serialize_search_hit(n, rname, 1.0))
         return results
 
-    await session.execute(text("SELECT set_config('pg_trgm.similarity_threshold', '0.15', true)"))
+    await session.execute(text("SELECT set_config('pg_trgm.similarity_threshold', '0.25', true)"))
 
     ilike_pat = f"%{query_str}%"
     prefix_pat = f"{query_str}%"
@@ -569,7 +569,6 @@ async def search_symbols(
                     GraphNode.normalized_route.ilike(ilike_pat),
                 ),
                 GraphNode.name.op("%")(query_str),
-                GraphNode.qualified_name.op("%")(query_str),
             ),
         )
         .order_by(score_col.desc(), GraphNode.name)
