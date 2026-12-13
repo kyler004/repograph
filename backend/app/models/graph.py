@@ -1,14 +1,18 @@
 import uuid
+from datetime import datetime
 from decimal import Decimal
 from sqlalchemy import (
     Boolean,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
     UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -50,6 +54,13 @@ class GraphNode(Base):
         Index(
             "idx_nodes_normalized_route",
             "normalized_route",
+            postgresql_where=text("normalized_route IS NOT NULL"),
+        ),
+        Index(
+            "idx_nodes_normalized_route_trgm",
+            "normalized_route",
+            postgresql_using="gin",
+            postgresql_ops={"normalized_route": "gin_trgm_ops"},
             postgresql_where=text("normalized_route IS NOT NULL"),
         ),
         Index(
@@ -98,10 +109,9 @@ class GraphEdge(Base):
             name="uq_graph_edges_src_tgt_type_line",
             postgresql_nulls_not_distinct=True,
         ),
-        Index("idx_edges_source", "source_node_id"),
-        Index("idx_edges_target", "target_node_id"),
         Index("idx_edges_source_target", "source_node_id", "target_node_id"),
         Index("idx_edges_target_source", "target_node_id", "source_node_id"),
+        Index("idx_edges_type_target", "edge_type", "target_node_id"),
         Index(
             "idx_edges_cross_repo",
             "is_cross_repo",
@@ -140,4 +150,27 @@ class UnresolvedReference(Base):
             "normalized_route",
             postgresql_where=text("ref_type = 'HTTP_CALL'"),
         ),
+    )
+
+
+class SourceBlob(Base):
+    __tablename__ = "source_blobs"
+
+    repo_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("repositories.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    file_path: Mapped[str] = mapped_column(Text, primary_key=True)
+    blob_sha: Mapped[str] = mapped_column(String(40), nullable=False)
+    content_zlib: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    line_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    repository: Mapped["Repository"] = relationship(back_populates="source_blobs")  # type: ignore[name-defined]
+
+    __table_args__ = (
+        Index("idx_source_blobs_repo_sha", "repo_id", "blob_sha"),
     )

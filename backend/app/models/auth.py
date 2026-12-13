@@ -61,7 +61,7 @@ class RefreshToken(Base):
     __table_args__ = (
         Index("idx_refresh_tokens_user_id", "user_id"),
         Index("idx_refresh_tokens_family_id", "family_id"),
-        Index("idx_refresh_tokens_hash", "token_hash"),
+        Index("idx_refresh_tokens_expires_at", "expires_at"),
     )
 
 
@@ -90,5 +90,4 @@ class ApiKey(Base):
     __table_args__ = (
         CheckConstraint("scope_role IN ('admin', 'viewer')", name="ck_api_keys_scope_role"),
         Index("idx_api_keys_user_id", "user_id"),
-        Index("idx_api_keys_hash", "key_hash"),
     )

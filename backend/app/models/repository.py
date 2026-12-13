@@ -23,6 +23,11 @@ class Repository(Base):
     last_indexed_commit: Mapped[str | None] = mapped_column(String(40), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    node_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    edge_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    endpoint_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -34,6 +39,9 @@ class Repository(Base):
         back_populates="repository", cascade="all, delete-orphan"
     )
     nodes: Mapped[list["GraphNode"]] = relationship(  # type: ignore[name-defined]
+        back_populates="repository", cascade="all, delete-orphan"
+    )
+    source_blobs: Mapped[list["SourceBlob"]] = relationship(  # type: ignore[name-defined]
         back_populates="repository", cascade="all, delete-orphan"
     )
 
@@ -80,4 +88,5 @@ class IndexRun(Base):
 
     __table_args__ = (
         Index("idx_index_runs_repo_started", "repo_id", started_at.desc()),
+        Index("idx_index_runs_started_at", started_at.desc()),
     )
