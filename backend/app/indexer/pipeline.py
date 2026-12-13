@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import uuid
+import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import case, delete, func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -21,12 +25,17 @@ from app.indexer.python_parser import parse_python_file
 from app.indexer.resolver import resolve_intra_repo_references
 from app.indexer.types import ParseResult
 from app.indexer.typescript_parser import parse_typescript_file
-from app.models.graph import GraphEdge, GraphNode, UnresolvedReference
+from app.models.auth import RefreshToken
+from app.models.graph import GraphEdge, GraphNode, SourceBlob, UnresolvedReference
 from app.models.repository import IndexRun, Repository
 
 logger = logging.getLogger(__name__)
 
 _REPO_INDEX_LOCK_NS = 101
+_DELETE_CHUNK_SIZE = 1000
+_NODE_INSERT_CHUNK_SIZE = 500
+_REF_INSERT_CHUNK_SIZE = 1000
+_BLOB_INSERT_CHUNK_SIZE = 200
 
 
 @dataclass(slots=True)
@@ -154,6 +163,7 @@ def _compute_file_diff(
 
     if force_full:
         session.execute(delete(GraphNode).where(GraphNode.repo_id == repo_id))
+        session.execute(delete(SourceBlob).where(SourceBlob.repo_id == repo_id))
         session.flush()
         return list(current_files.keys()), [], False
 
@@ -172,12 +182,20 @@ def _compute_file_diff(
 
     stale_files = removed_files + [fp for fp in changed_files if fp in existing_hashes]
     if stale_files:
-        session.execute(
-            delete(GraphNode).where(
-                GraphNode.repo_id == repo_id,
-                GraphNode.file_path.in_(stale_files),
+        for idx in range(0, len(stale_files), _DELETE_CHUNK_SIZE):
+            chunk = stale_files[idx : idx + _DELETE_CHUNK_SIZE]
+            session.execute(
+                delete(GraphNode).where(
+                    GraphNode.repo_id == repo_id,
+                    GraphNode.file_path.in_(chunk),
+                )
             )
-        )
+            session.execute(
+                delete(SourceBlob).where(
+                    SourceBlob.repo_id == repo_id,
+                    SourceBlob.file_path.in_(chunk),
+                )
+            )
         session.flush()
 
     return changed_files, removed_files, False
@@ -191,9 +209,12 @@ def _upsert_parsed_files(
     changed_files: list[str],
     current_files: dict[str, str],
 ) -> int:
-    qname_to_node: dict[str, GraphNode] = {}
+    settings = get_settings()
+    max_file_bytes = settings.INDEX_MAX_FILE_BYTES
+    seen_qnames: set[str] = set()
+    node_rows: list[dict] = []
+    blob_rows: list[dict] = []
     pending_refs = []
-    nodes_upserted = 0
     repo_root = repo_path.resolve()
 
     for rel_path in changed_files:
@@ -202,60 +223,126 @@ def _upsert_parsed_files(
             logger.warning("Skipping unsafe path outside repository root: %s", rel_path)
             continue
         try:
+            stat = full_path.stat()
+            if stat.st_size > max_file_bytes:
+                logger.warning(
+                    "Skipping oversized source file %s (%d bytes > %d max)",
+                    rel_path,
+                    stat.st_size,
+                    max_file_bytes,
+                )
+                continue
             source_bytes = full_path.read_bytes()
         except OSError as exc:
             logger.warning("Failed reading %s: %s", full_path, exc)
             continue
 
+        if len(source_bytes) > max_file_bytes:
+            logger.warning(
+                "Skipping oversized source file %s (%d bytes > %d max)",
+                rel_path,
+                len(source_bytes),
+                max_file_bytes,
+            )
+            continue
+
+        blob_sha = current_files[rel_path]
+        line_count = max(1, len(source_bytes.splitlines()))
+        blob_rows.append(
+            {
+                "repo_id": repo_id,
+                "file_path": rel_path,
+                "blob_sha": blob_sha,
+                "content_zlib": zlib.compress(source_bytes, level=6),
+                "line_count": line_count,
+            }
+        )
+
         parsed = _parse_file(
             repo_name=repo_name,
             rel_path=rel_path,
             source_bytes=source_bytes,
-            blob_sha=current_files[rel_path],
+            blob_sha=blob_sha,
         )
         for pnode in parsed.nodes:
-            if pnode.qualified_name in qname_to_node:
+            if pnode.qualified_name in seen_qnames:
                 continue
-            db_node = GraphNode(
-                repo_id=repo_id,
-                node_type=pnode.node_type,
-                name=pnode.name[:255],
-                qualified_name=pnode.qualified_name,
-                file_path=pnode.file_path,
-                language=pnode.language,
-                start_line=pnode.start_line,
-                end_line=pnode.end_line,
-                signature=pnode.signature,
-                normalized_route=pnode.normalized_route[:255] if pnode.normalized_route else None,
-                blob_sha=pnode.blob_sha,
-                metadata_=pnode.metadata,
+            seen_qnames.add(pnode.qualified_name)
+            node_rows.append(
+                {
+                    "id": uuid.uuid4(),
+                    "repo_id": repo_id,
+                    "node_type": pnode.node_type,
+                    "name": pnode.name[:255],
+                    "qualified_name": pnode.qualified_name,
+                    "file_path": pnode.file_path,
+                    "language": pnode.language,
+                    "start_line": pnode.start_line,
+                    "end_line": pnode.end_line,
+                    "signature": pnode.signature,
+                    "normalized_route": (
+                        pnode.normalized_route[:255] if pnode.normalized_route else None
+                    ),
+                    "blob_sha": pnode.blob_sha,
+                    "metadata": pnode.metadata or {},
+                }
             )
-            session.add(db_node)
-            qname_to_node[pnode.qualified_name] = db_node
-            nodes_upserted += 1
 
         pending_refs.extend(parsed.references)
 
-    session.flush()
-
-    for pref in pending_refs:
-        src_node = qname_to_node.get(pref.source_qualified_name)
-        if src_node is None:
-            continue
-        session.add(
-            UnresolvedReference(
-                repo_id=repo_id,
-                source_node_id=src_node.id,
-                ref_type=pref.ref_type,
-                raw_target=pref.raw_target,
-                http_method=pref.http_method,
-                normalized_route=pref.normalized_route[:255] if pref.normalized_route else None,
-                call_site_line=pref.call_site_line,
-                metadata_=pref.metadata,
-            )
+    for idx in range(0, len(blob_rows), _BLOB_INSERT_CHUNK_SIZE):
+        chunk = blob_rows[idx : idx + _BLOB_INSERT_CHUNK_SIZE]
+        blob_stmt = pg_insert(SourceBlob).values(chunk)
+        blob_stmt = blob_stmt.on_conflict_do_update(
+            index_elements=[SourceBlob.repo_id, SourceBlob.file_path],
+            set_={
+                "blob_sha": blob_stmt.excluded.blob_sha,
+                "content_zlib": blob_stmt.excluded.content_zlib,
+                "line_count": blob_stmt.excluded.line_count,
+                "updated_at": func.now(),
+            },
         )
+        session.execute(blob_stmt)
+
+    qname_to_node_id: dict[str, UUID] = {}
+    for idx in range(0, len(node_rows), _NODE_INSERT_CHUNK_SIZE):
+        chunk = node_rows[idx : idx + _NODE_INSERT_CHUNK_SIZE]
+        node_stmt = (
+            pg_insert(GraphNode)
+            .values(chunk)
+            .on_conflict_do_nothing(constraint="uq_graph_nodes_repo_qname")
+            .returning(GraphNode.id, GraphNode.qualified_name)
+        )
+        for nid, qname in session.execute(node_stmt).all():
+            qname_to_node_id[qname] = nid
+
+    ref_rows: list[dict] = []
+    for pref in pending_refs:
+        src_id = qname_to_node_id.get(pref.source_qualified_name)
+        if src_id is None:
+            continue
+        ref_rows.append(
+            {
+                "id": uuid.uuid4(),
+                "repo_id": repo_id,
+                "source_node_id": src_id,
+                "ref_type": pref.ref_type,
+                "raw_target": pref.raw_target,
+                "http_method": pref.http_method,
+                "normalized_route": (
+                    pref.normalized_route[:255] if pref.normalized_route else None
+                ),
+                "call_site_line": pref.call_site_line,
+                "metadata": pref.metadata or {},
+            }
+        )
+
+    for idx in range(0, len(ref_rows), _REF_INSERT_CHUNK_SIZE):
+        chunk = ref_rows[idx : idx + _REF_INSERT_CHUNK_SIZE]
+        session.execute(pg_insert(UnresolvedReference).values(chunk))
+
     session.flush()
-    return nodes_upserted
+    return len(qname_to_node_id)
 
 
 def _count_repo_edges(session: Session, repo_id: UUID) -> int:
@@ -267,6 +354,28 @@ def _count_repo_edges(session: Session, repo_id: UUID) -> int:
         )
     )
     return int(total or 0)
+
+
+def _refresh_all_repo_edge_counts(session: Session, current_repo_id: UUID) -> None:
+    """Keep denormalized edge_count accurate across caller repos after cross-repo stitching."""
+    session.execute(
+        text(
+            """
+            UPDATE repositories r
+            SET edge_count = COALESCE(ec.cnt, 0)
+            FROM (SELECT id FROM repositories WHERE id != :current_id) other
+            LEFT JOIN (
+                SELECT n.repo_id, COUNT(*)::INT AS cnt
+                FROM graph_edges e
+                JOIN graph_nodes n ON n.id = e.source_node_id
+                GROUP BY n.repo_id
+            ) ec ON ec.repo_id = other.id
+            WHERE r.id = other.id
+              AND r.edge_count IS DISTINCT FROM COALESCE(ec.cnt, 0)
+            """
+        ),
+        {"current_id": current_repo_id},
+    )
 
 
 def _finalize_index_run(
@@ -288,8 +397,19 @@ def _finalize_index_run(
     if run is None:
         raise ValueError(f"IndexRun {run_id} not found")
 
+    counts_row = session.execute(
+        select(
+            func.count(GraphNode.id),
+            func.count(case((GraphNode.node_type == "api_endpoint", GraphNode.id))),
+        ).where(GraphNode.repo_id == repo_id)
+    ).one()
+    repo.node_count = int(counts_row[0] or 0)
+    repo.endpoint_count = int(counts_row[1] or 0)
+    repo.edge_count = total_repo_edges
+
     if update_commit:
         repo.last_indexed_commit = commit_sha
+        _refresh_all_repo_edge_counts(session, repo_id)
     repo.status = "ready"
     repo.last_error = None
 
@@ -426,6 +546,12 @@ def index_repository(
             )
             return run
 
+    except SoftTimeLimitExceeded:
+        err = RuntimeError("Indexing exceeded task soft time limit")
+        err_text, _ = _record_index_failure(
+            session, repo_id, run_id_val, err, decrypted_token
+        )
+        raise RuntimeError(err_text) from None
     except Exception as exc:
         err_text, was_redacted = _record_index_failure(
             session, repo_id, run_id_val, exc, decrypted_token
@@ -434,3 +560,77 @@ def index_repository(
             raise RuntimeError(err_text) from None
         raise
 
+
+def reap_stale_index_runs(session: Session) -> int:
+    """Mark timed-out or worker-lost indexing runs as failed so repositories never stay stuck."""
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    max_age = timedelta(
+        seconds=settings.INDEX_TASK_TIME_LIMIT_SECONDS + settings.STALE_RUN_GRACE_SECONDS
+    )
+    cutoff = now - max_age
+    msg = "Indexing run timed out or worker was lost"
+
+    stale_runs = session.execute(
+        update(IndexRun)
+        .where(
+            IndexRun.status.in_(["running", "queued"]),
+            IndexRun.started_at < cutoff,
+        )
+        .values(
+            status="failed",
+            error_message=msg,
+            finished_at=now,
+        )
+        .returning(IndexRun.repo_id)
+    ).all()
+
+    active_repo_subq = (
+        select(IndexRun.repo_id)
+        .where(IndexRun.status.in_(["running", "queued"]))
+        .distinct()
+    )
+    session.execute(
+        update(Repository)
+        .where(
+            Repository.status == "indexing",
+            ~Repository.id.in_(active_repo_subq),
+        )
+        .values(status="failed", last_error=msg)
+    )
+    session.commit()
+    return len(stale_runs)
+
+
+def prune_expired_records(session: Session) -> dict[str, int]:
+    """Prune expired refresh_tokens and historical index_runs past retention."""
+    settings = get_settings()
+    now = datetime.now(timezone.utc)
+    token_cutoff = now - timedelta(days=settings.REFRESH_TOKEN_RETENTION_DAYS)
+    run_cutoff = now - timedelta(days=settings.INDEX_RUN_RETENTION_DAYS)
+    keep_min = settings.INDEX_RUN_KEEP_MIN_PER_REPO
+
+    token_res = session.execute(
+        delete(RefreshToken).where(RefreshToken.expires_at < token_cutoff)
+    )
+    tokens_deleted = int(token_res.rowcount or 0)
+
+    ranked = (
+        select(
+            IndexRun.id.label("run_id"),
+            IndexRun.started_at.label("started_at"),
+            func.row_number()
+            .over(partition_by=IndexRun.repo_id, order_by=IndexRun.started_at.desc())
+            .label("rn"),
+        )
+        .subquery()
+    )
+    old_run_ids = select(ranked.c.run_id).where(
+        ranked.c.rn > keep_min,
+        ranked.c.started_at < run_cutoff,
+    )
+    run_res = session.execute(delete(IndexRun).where(IndexRun.id.in_(old_run_ids)))
+    runs_deleted = int(run_res.rowcount or 0)
+
+    session.commit()
+    return {"refresh_tokens_deleted": tokens_deleted, "index_runs_deleted": runs_deleted}

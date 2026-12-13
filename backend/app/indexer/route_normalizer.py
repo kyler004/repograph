@@ -87,16 +87,24 @@ def join_route_prefix(prefix: str | None, path: str | None) -> str:
     return f"{p1}{p2}"
 
 
-def _split_route(route: str) -> tuple[str, str]:
+def split_route(route: str) -> tuple[str, str]:
     parts = route.strip().split(" ", 1)
     if len(parts) == 2:
         return parts[0].upper(), normalize_path(parts[1])
     return "GET", normalize_path(parts[0])
 
 
+def strip_api_prefix(path: str) -> str:
+    return _API_PREFIX_RE.sub("", path) or "/"
+
+
+def _split_route(route: str) -> tuple[str, str]:
+    return split_route(route)
+
+
 def routes_match(client_route: str, server_route: str) -> tuple[bool, float]:
-    c_method, c_path = _split_route(client_route)
-    s_method, s_path = _split_route(server_route)
+    c_method, c_path = split_route(client_route)
+    s_method, s_path = split_route(server_route)
 
     if c_method != s_method and c_method != "ANY" and s_method != "ANY":
         return False, 0.0
@@ -105,8 +113,8 @@ def routes_match(client_route: str, server_route: str) -> tuple[bool, float]:
         return True, 1.00
 
     # Match when one side includes an /api or /api/vN prefix and the other omits it
-    s_stripped = _API_PREFIX_RE.sub("", s_path) or "/"
-    c_stripped = _API_PREFIX_RE.sub("", c_path) or "/"
+    s_stripped = strip_api_prefix(s_path)
+    c_stripped = strip_api_prefix(c_path)
 
     if c_path == s_stripped or s_path == c_stripped:
         return True, 0.85

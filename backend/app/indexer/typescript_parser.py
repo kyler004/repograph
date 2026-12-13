@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from typing import Any
 
 import tree_sitter_javascript as tsjs
@@ -13,6 +14,20 @@ from app.indexer.types import ParsedNode, ParsedReference, ParseResult
 TS_LANGUAGE = Language(tsts.language_typescript())
 TSX_LANGUAGE = Language(tsts.language_tsx())
 JS_LANGUAGE = Language(tsjs.language())
+_THREAD_LOCAL = threading.local()
+
+
+def _get_ts_parser(lang: Language, lang_label: str) -> Parser:
+    cache: dict[str, Parser] | None = getattr(_THREAD_LOCAL, "ts_parsers", None)
+    if cache is None:
+        cache = {}
+        _THREAD_LOCAL.ts_parsers = cache
+    parser = cache.get(lang_label)
+    if parser is None:
+        parser = Parser(lang)
+        cache[lang_label] = parser
+    return parser
+
 
 _HTTP_METHODS = {"get", "post", "put", "patch", "delete", "options", "head"}
 _NAMED_CLIENT_OBJECTS = {"axios", "api", "apiclient", "http", "httpclient", "client", "request"}
@@ -94,9 +109,14 @@ def _extract_object_props(obj_node: Node | None, source_bytes: bytes) -> dict[st
 def _contains_jsx(node: Node | None) -> bool:
     if node is None:
         return False
-    if node.type in ("jsx_element", "jsx_self_closing_element", "jsx_fragment"):
-        return True
-    return any(_contains_jsx(ch) for ch in node.children)
+    stack: list[Node] = [node]
+    while stack:
+        cur = stack.pop()
+        if cur.type in ("jsx_element", "jsx_self_closing_element", "jsx_fragment"):
+            return True
+        if cur.children:
+            stack.extend(reversed(cur.children))
+    return False
 
 
 def _extract_signature(node: Node, source_bytes: bytes, fallback_name: str = "") -> str:
@@ -132,7 +152,7 @@ def parse_typescript_file(
     blob_sha: str,
 ) -> ParseResult:
     lang, lang_label = _get_language_and_label(rel_path)
-    parser = Parser(lang)
+    parser = _get_ts_parser(lang, lang_label)
     tree = parser.parse(source_bytes)
     root = tree.root_node
 
@@ -145,7 +165,9 @@ def parse_typescript_file(
     exported_names: set[str] = set()
 
     # Pass A: gather top-level base URLs (axios.create, API_BASE constants), Express mounts, export { ... }
-    def _prescan(node: Node) -> None:
+    prescan_stack: list[Node] = [root]
+    while prescan_stack:
+        node = prescan_stack.pop()
         if node.type == "export_statement":
             for ch in node.children:
                 if ch.type == "export_clause":
@@ -188,10 +210,8 @@ def parse_typescript_file(
                         if prefix_val and prefix_val.startswith("/"):
                             target_expr = _node_text(args[1], source_bytes).strip()
                             express_mounts.append({"router_expr": target_expr, "prefix": prefix_val})
-        for ch in node.children:
-            _prescan(ch)
-
-    _prescan(root)
+        if node.children:
+            prescan_stack.extend(reversed(node.children))
 
     file_node = ParsedNode(
         node_type="file",
@@ -247,108 +267,123 @@ def parse_typescript_file(
                 break
         return expr
 
-    def _collect_calls(node: Node, owner_qname: str) -> None:
-        if node.type in ("class_declaration", "method_definition"):
-            return
-        if owner_qname == file_qname and node.type in (
-            "function_declaration",
-            "generator_function_declaration",
-        ):
-            return
+    def _collect_calls(start_node: Node, owner_qname: str) -> None:
+        stack: list[Node] = [start_node]
+        while stack:
+            node = stack.pop()
+            if node.type in ("class_declaration", "method_definition"):
+                continue
+            if owner_qname == file_qname and node.type in (
+                "function_declaration",
+                "generator_function_declaration",
+            ):
+                continue
 
-        if node.type in ("jsx_opening_element", "jsx_self_closing_element"):
-            tag_node = node.child_by_field_name("name")
-            tag_name = _node_text(tag_node, source_bytes).strip()
-            if tag_name and tag_name[0].isupper():
-                result.references.append(
-                    ParsedReference(
-                        source_qualified_name=owner_qname,
-                        ref_type="CALL",
-                        raw_target=tag_name,
-                        call_site_line=node.start_point[0] + 1,
-                        metadata={"jsx": True},
-                    )
-                )
-
-        if node.type == "call_expression":
-            raw_func_node = node.child_by_field_name("function")
-            func_node = _unwrap_callee(raw_func_node)
-            callee = _node_text(func_node, source_bytes).strip()
-            line_no = node.start_point[0] + 1
-            args = _parse_call_args(node)
-
-            if callee:
-                result.references.append(
-                    ParsedReference(
-                        source_qualified_name=owner_qname,
-                        ref_type="CALL",
-                        raw_target=callee,
-                        call_site_line=line_no,
-                    )
-                )
-
-            # 1. fetch(url, opts)
-            if callee == "fetch" or callee.endswith(".fetch"):
-                if args:
-                    raw_url = _extract_url_string(args[0], source_bytes, base_urls)
-                    if raw_url:
-                        method = "GET"
-                        if len(args) >= 2 and args[1].type == "object":
-                            props = _extract_object_props(args[1], source_bytes)
-                            m_node = props.get("method")
-                            if m_node is not None:
-                                m_str = _extract_url_string(m_node, source_bytes, base_urls)
-                                if m_str:
-                                    method = m_str.upper()
-                        _record_http_call(owner_qname, method, raw_url, line_no)
-
-            # 2. axios({ method, url }) or axios.request({ method, url })
-            elif callee in ("axios", "axios.request"):
-                if args and args[0].type == "object":
-                    props = _extract_object_props(args[0], source_bytes)
-                    url_node = props.get("url")
-                    raw_url = _extract_url_string(url_node, source_bytes, base_urls) if url_node else None
-                    if raw_url:
-                        m_node = props.get("method")
-                        method = (
-                            _extract_url_string(m_node, source_bytes, base_urls) if m_node else None
-                        ) or "GET"
-                        _record_http_call(owner_qname, method.upper(), raw_url, line_no)
-
-            # 3. client.get/post/put/patch/delete(url)
-            elif func_node is not None and func_node.type == "member_expression":
-                obj_text = _node_text(func_node.child_by_field_name("object"), source_bytes).strip()
-                prop_text = _node_text(func_node.child_by_field_name("property"), source_bytes).strip().lower()
-                if prop_text in _HTTP_METHODS and args:
-                    raw_url = _extract_url_string(args[0], source_bytes, base_urls)
-                    obj_key = obj_text.split(".")[-1]
-                    if raw_url and (
-                        obj_text in base_urls
-                        or obj_key.lower() in _NAMED_CLIENT_OBJECTS
-                        or "client" in obj_key.lower()
-                        or "api" in obj_key.lower()
-                        or raw_url.startswith(("/", "http://", "https://"))
-                    ):
-                        prefix = base_urls.get(obj_text) or base_urls.get(obj_key) or ""
-                        full_url = join_route_prefix(prefix, raw_url) if prefix else raw_url
-                        _record_http_call(owner_qname, prop_text.upper(), full_url, line_no)
-
-            # 4. Dynamic import / require('...')
-            if callee == "require" and args:
-                req_target = _extract_url_string(args[0], source_bytes, base_urls)
-                if req_target:
+            if node.type in ("jsx_opening_element", "jsx_self_closing_element"):
+                tag_node = node.child_by_field_name("name")
+                tag_name = _node_text(tag_node, source_bytes).strip()
+                if tag_name and tag_name[0].isupper():
                     result.references.append(
                         ParsedReference(
-                            source_qualified_name=file_qname,
-                            ref_type="IMPORT",
-                            raw_target=req_target,
-                            call_site_line=line_no,
-                            metadata={"kind": "require", "symbols": []},
+                            source_qualified_name=owner_qname,
+                            ref_type="CALL",
+                            raw_target=tag_name,
+                            call_site_line=node.start_point[0] + 1,
+                            metadata={"jsx": True},
                         )
                     )
 
-        for ch in node.children:
-            _collect_calls(ch, owner_qname)
+            if node.type == "call_expression":
+                raw_func_node = node.child_by_field_name("function")
+                func_node = _unwrap_callee(raw_func_node)
+                callee = _node_text(func_node, source_bytes).strip()
+                line_no = node.start_point[0] + 1
+                args = _parse_call_args(node)
+
+                if callee:
+                    result.references.append(
+                        ParsedReference(
+                            source_qualified_name=owner_qname,
+                            ref_type="CALL",
+                            raw_target=callee,
+                            call_site_line=line_no,
+                        )
+                    )
+
+                # 1. fetch(url, opts)
+                if callee == "fetch" or callee.endswith(".fetch"):
+                    if args:
+                        raw_url = _extract_url_string(args[0], source_bytes, base_urls)
+                        if raw_url:
+                            method = "GET"
+                            if len(args) >= 2 and args[1].type == "object":
+                                props = _extract_object_props(args[1], source_bytes)
+                                m_node = props.get("method")
+                                if m_node is not None:
+                                    m_str = _extract_url_string(m_node, source_bytes, base_urls)
+                                    if m_str:
+                                        method = m_str.upper()
+                            _record_http_call(owner_qname, method, raw_url, line_no)
+
+                # 2. axios({ method, url }) or axios.request({ method, url })
+                elif callee in ("axios", "axios.request"):
+                    if args and args[0].type == "object":
+                        props = _extract_object_props(args[0], source_bytes)
+                        url_node = props.get("url")
+                        raw_url = (
+                            _extract_url_string(url_node, source_bytes, base_urls)
+                            if url_node
+                            else None
+                        )
+                        if raw_url:
+                            m_node = props.get("method")
+                            method = (
+                                _extract_url_string(m_node, source_bytes, base_urls)
+                                if m_node
+                                else None
+                            ) or "GET"
+                            _record_http_call(owner_qname, method.upper(), raw_url, line_no)
+
+                # 3. client.get/post/put/patch/delete(url)
+                elif func_node is not None and func_node.type == "member_expression":
+                    obj_text = _node_text(
+                        func_node.child_by_field_name("object"), source_bytes
+                    ).strip()
+                    prop_text = (
+                        _node_text(func_node.child_by_field_name("property"), source_bytes)
+                        .strip()
+                        .lower()
+                    )
+                    if prop_text in _HTTP_METHODS and args:
+                        raw_url = _extract_url_string(args[0], source_bytes, base_urls)
+                        obj_key = obj_text.split(".")[-1]
+                        if raw_url and (
+                            obj_text in base_urls
+                            or obj_key.lower() in _NAMED_CLIENT_OBJECTS
+                            or "client" in obj_key.lower()
+                            or "api" in obj_key.lower()
+                            or raw_url.startswith(("/", "http://", "https://"))
+                        ):
+                            prefix = base_urls.get(obj_text) or base_urls.get(obj_key) or ""
+                            full_url = join_route_prefix(prefix, raw_url) if prefix else raw_url
+                            _record_http_call(owner_qname, prop_text.upper(), full_url, line_no)
+
+                # 4. Dynamic import / require('...')
+                if callee == "require" and args:
+                    req_target = _extract_url_string(args[0], source_bytes, base_urls)
+                    if req_target:
+                        result.references.append(
+                            ParsedReference(
+                                source_qualified_name=file_qname,
+                                ref_type="IMPORT",
+                                raw_target=req_target,
+                                call_site_line=line_no,
+                                metadata={"kind": "require", "symbols": []},
+                            )
+                        )
+
+            if node.children:
+                stack.extend(reversed(node.children))
 
     def _visit_import(node: Node) -> None:
         source_node = node.child_by_field_name("source")

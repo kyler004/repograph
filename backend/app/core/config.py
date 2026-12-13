@@ -36,6 +36,10 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "postgresql+asyncpg://repograph:repograph@localhost:5432/repograph"
     SYNC_DATABASE_URL: str = "postgresql+psycopg://repograph:repograph@localhost:5432/repograph"
+    DB_POOL_SIZE: int = Field(default=5, ge=1, le=100)
+    DB_MAX_OVERFLOW: int = Field(default=10, ge=0, le=200)
+    SYNC_DB_POOL_SIZE: int = Field(default=3, ge=1, le=50)
+    SYNC_DB_MAX_OVERFLOW: int = Field(default=5, ge=0, le=100)
     REDIS_URL: str = "redis://localhost:6379/0"
 
     REPO_STORAGE_DIR: str = "/var/data/repograph/repos"
@@ -47,6 +51,11 @@ class Settings(BaseSettings):
     GIT_COMMAND_TIMEOUT_SECONDS: int = 120
     INDEX_TASK_SOFT_TIME_LIMIT_SECONDS: int = 300
     INDEX_TASK_TIME_LIMIT_SECONDS: int = 360
+    INDEX_MAX_FILE_BYTES: int = Field(default=524_288, ge=1024, le=10_485_760)
+    STALE_RUN_GRACE_SECONDS: int = Field(default=60, ge=10, le=3600)
+    REFRESH_TOKEN_RETENTION_DAYS: int = Field(default=7, ge=1, le=365)
+    INDEX_RUN_RETENTION_DAYS: int = Field(default=30, ge=1, le=365)
+    INDEX_RUN_KEEP_MIN_PER_REPO: int = Field(default=20, ge=1, le=500)
 
     CELERY_TASK_ALWAYS_EAGER: bool = False
     GEMINI_API_KEY: str | None = None
