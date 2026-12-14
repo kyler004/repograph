@@ -225,10 +225,13 @@ def build_heuristic_brief(
         qualified_name=target["qualified_name"],
         risk_level=risk_level,
         source_mode="heuristic",
+        provider="heuristic",
+        model=None,
         summary=summary,
         impacted_repositories=stats.impacted_repositories,
         breaking_risks=breaking_risks,
         migration_checklist_markdown="\n".join(checklist_lines),
         total_impacted_nodes=stats.total_impacted_nodes,
         cross_repo_edges=stats.cross_repo_edges,
+        truncated=bool(metrics.get("truncated", False)),
     )

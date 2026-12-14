@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 RiskLevel = Literal["Low", "Medium", "High", "Critical"]
 SourceMode = Literal["llm", "heuristic"]
+ProviderName = Literal["gemini", "openai", "heuristic"]
 BlastDirection = Literal["upstream", "downstream", "both"]
 
 
@@ -12,6 +13,7 @@ class ImpactBriefRequest(BaseModel):
     node_id: UUID
     direction: BlastDirection = "both"
     depth: int = Field(default=3, ge=1, le=6)
+    max_nodes: int = Field(default=250, ge=1, le=500)
     change_description: str | None = Field(default=None, max_length=1000)
 
 
@@ -27,12 +29,15 @@ class ImpactBriefResponse(BaseModel):
     qualified_name: str
     risk_level: RiskLevel
     source_mode: SourceMode
+    provider: ProviderName | None = None
+    model: str | None = None
     summary: str
     impacted_repositories: list[ImpactedRepoSummary]
     breaking_risks: list[str]
     migration_checklist_markdown: str
     total_impacted_nodes: int
     cross_repo_edges: int
+    truncated: bool = False
 
 
 class LLMImpactBriefOutput(BaseModel):

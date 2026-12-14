@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-import yaml
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +19,8 @@ from app.services.ai.guardrails import (
     set_cached_brief,
 )
 from app.services.ai.heuristic import build_heuristic_brief, compute_subgraph_stats
+from app.services.ai.prompt_builder import build_impact_brief_prompt
+from app.services.ai.prompts import get_impact_analyst_prompt
 from app.services.ai.providers import AIProviderError, build_provider_chain
 from app.services.graph_service import get_blast_radius
 
@@ -39,88 +37,7 @@ class ImpactBriefContext:
     target: dict[str, Any]
     subgraph: dict[str, Any]
     repo_fingerprint: list[tuple[str, str | None, str | None]]
-
-
-@lru_cache(maxsize=4)
-def _load_spec_cached(spec_path_str: str) -> tuple[dict[str, Any], str, str]:
-    spec_path = Path(spec_path_str)
-    if not spec_path.is_file():
-        logger.warning(
-            "Impact analyst spec not found at %s; using minimal fallback prompt",
-            spec_path,
-        )
-        fallback_instructions = "Evaluate cross-repo blast radius."
-        spec_hash = hashlib.sha256(fallback_instructions.encode("utf-8")).hexdigest()[:16]
-        return {"model": "gemini-2.5-flash"}, fallback_instructions, spec_hash
-
-    raw = spec_path.read_text(encoding="utf-8", errors="replace")
-    spec_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
-    if raw.startswith("---"):
-        parts = raw.split("---", 2)
-        if len(parts) == 3:
-            try:
-                parsed_meta = yaml.safe_load(parts[1])
-            except yaml.YAMLError as exc:
-                logger.warning("Malformed YAML frontmatter in %s: %s", spec_path, exc)
-                return {}, parts[2].strip(), spec_hash
-            if parsed_meta is None:
-                return {}, parts[2].strip(), spec_hash
-            if not isinstance(parsed_meta, dict):
-                logger.warning(
-                    "Non-mapping YAML frontmatter in %s; ignoring metadata",
-                    spec_path,
-                )
-                return {}, parts[2].strip(), spec_hash
-            return parsed_meta, parts[2].strip(), spec_hash
-    return {}, raw, spec_hash
-
-
-def _load_impact_analyst_spec() -> tuple[dict[str, Any], str, str]:
-    settings = get_settings()
-    spec_path = settings.resolve_antigravity_dir() / "subagents" / "impact-analyst.md"
-    return _load_spec_cached(str(spec_path.resolve()))
-
-
-def clear_spec_cache() -> None:
-    _load_spec_cached.cache_clear()
-
-
-def _build_llm_prompts(
-    target: dict[str, Any],
-    subgraph: dict[str, Any],
-    instructions: str,
-    change_description: str | None,
-) -> tuple[str, dict[str, Any]]:
-    compact_nodes = [
-        {
-            "repo": n["repo_name"],
-            "type": n["node_type"],
-            "name": n["name"],
-            "file": f"{n['file_path']}:{n['start_line']}",
-            "depth": n["depth"],
-            "route": n["normalized_route"],
-            "signature": n["signature"],
-        }
-        for n in subgraph["nodes"][:60]
-    ]
-    prompt_payload = {
-        "target": {
-            "qualified_name": target["qualified_name"],
-            "node_type": target["node_type"],
-            "signature": target["signature"],
-            "normalized_route": target["normalized_route"],
-            "change_description": change_description,
-        },
-        "metrics": subgraph["metrics"],
-        "subgraph_nodes": compact_nodes,
-    }
-    system_prompt = (
-        f"{instructions}\n\n"
-        "Respond ONLY with valid JSON matching keys: "
-        "risk_level (Low|Medium|High|Critical), summary (string), "
-        "breaking_risks (list of strings), migration_checklist_markdown (string)."
-    )
-    return system_prompt, prompt_payload
+    max_nodes: int = 250
 
 
 async def load_impact_brief_context(
@@ -128,13 +45,14 @@ async def load_impact_brief_context(
     node_id: UUID,
     direction: BlastDirection = "both",
     depth: int = 3,
+    max_nodes: int = 250,
 ) -> ImpactBriefContext | None:
     subgraph = await get_blast_radius(
         session=session,
         node_id=node_id,
         direction=direction,
         depth=depth,
-        max_nodes=150,
+        max_nodes=max_nodes,
     )
     if subgraph is None:
         return None
@@ -171,6 +89,7 @@ async def load_impact_brief_context(
         target=target,
         subgraph=subgraph,
         repo_fingerprint=repo_fingerprint,
+        max_nodes=max_nodes,
     )
 
 
@@ -183,8 +102,8 @@ async def generate_impact_brief_from_context(
     stats = compute_subgraph_stats(target, subgraph, context.direction)
 
     settings = get_settings()
-    spec_meta, instructions, spec_hash = _load_impact_analyst_spec()
-    providers = build_provider_chain(settings, spec_meta)
+    _instructions, prompt_hash = get_impact_analyst_prompt()
+    providers = build_provider_chain(settings)
     if not providers:
         return build_heuristic_brief(target, subgraph, stats, change_description)
 
@@ -192,19 +111,23 @@ async def generate_impact_brief_from_context(
         node_id=context.node_id,
         direction=context.direction,
         depth=context.depth,
+        max_nodes=context.max_nodes,
         change_description=change_description,
         repo_fingerprint=context.repo_fingerprint,
         provider_targets=[(p.name, p.model) for p in providers],
-        spec_hash=spec_hash,
+        spec_hash=prompt_hash,
     )
     cached = await get_cached_brief(cache_key)
     if cached is not None:
         return cached
 
-    system_prompt, prompt_payload = _build_llm_prompts(
+    system_prompt, user_message = build_impact_brief_prompt(
         target=target,
         subgraph=subgraph,
-        instructions=instructions,
+        stats=stats,
+        direction=context.direction,
+        depth=context.depth,
+        max_nodes=context.max_nodes,
         change_description=change_description,
     )
 
@@ -214,7 +137,7 @@ async def generate_impact_brief_from_context(
                 try:
                     llm_output = await provider.generate(
                         system_prompt,
-                        prompt_payload,
+                        user_message,
                         timeout=settings.AI_TIMEOUT_SECONDS,
                     )
                     response = ImpactBriefResponse(
@@ -222,12 +145,15 @@ async def generate_impact_brief_from_context(
                         qualified_name=target["qualified_name"],
                         risk_level=llm_output.risk_level,
                         source_mode="llm",
+                        provider=provider.name,
+                        model=provider.model,
                         summary=llm_output.summary,
                         impacted_repositories=stats.impacted_repositories,
                         breaking_risks=llm_output.breaking_risks,
                         migration_checklist_markdown=llm_output.migration_checklist_markdown,
                         total_impacted_nodes=stats.total_impacted_nodes,
                         cross_repo_edges=stats.cross_repo_edges,
+                        truncated=bool(subgraph["metrics"].get("truncated", False)),
                     )
                     await set_cached_brief(cache_key, response)
                     return response
@@ -254,12 +180,14 @@ async def generate_impact_brief(
     direction: BlastDirection = "both",
     depth: int = 3,
     change_description: str | None = None,
+    max_nodes: int = 250,
 ) -> ImpactBriefResponse | None:
     context = await load_impact_brief_context(
         session=session,
         node_id=node_id,
         direction=direction,
         depth=depth,
+        max_nodes=max_nodes,
     )
     if context is None:
         return None

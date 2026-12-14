@@ -376,14 +376,18 @@ export const apiClient = {
     nodeId: string;
     direction: BlastDirection;
     depth: number;
+    maxNodes?: number;
     changeDescription?: string;
+    signal?: AbortSignal;
   }) =>
     request<ImpactBriefResponse>('/ai/impact-brief', {
       method: 'POST',
+      signal: params.signal,
       body: JSON.stringify({
         node_id: params.nodeId,
         direction: params.direction,
         depth: params.depth,
+        max_nodes: params.maxNodes ?? 250,
         change_description: params.changeDescription || null,
       }),
     }),

@@ -106,23 +106,23 @@ RepoGraph enforces authentication across all workspace and graph endpoints using
 
 ### AI Impact Brief Configuration
 
-RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini/OpenAI or a deterministic graph-rubric fallback. Phase 1 hardening enforces:
+RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini/OpenAI or a deterministic graph-rubric fallback. Phase 1 & Phase 2 hardening enforce:
 - **Credential & URL Safety:** Gemini credentials are sent strictly via the `x-goog-api-key` header (never query strings), model names are regex-validated against path/query injection, and provider errors/logs automatically scrub API keys, headers, and query parameters.
 - **Structured Outputs & Atomic Fallback:** Gemini (`responseSchema`) and OpenAI (`json_schema`, `strict: true`) outputs are validated against strict Pydantic schemas inside the fallback boundary so malformed responses degrade atomically to `source_mode: "heuristic"` without partial field mixing or HTTP 500s.
-- **Pool Isolation, Rate Limiting & Caching:** Database sessions are closed before external AI/Redis calls, per-user requests are rate-limited via atomic Redis Lua windows (`429` + `Retry-After`), concurrent LLM calls are bounded across replicas via distributed Redis ZSET leases (`AI_MAX_CONCURRENT_REQUESTS`), and LLM responses are cached in Redis keyed by repository commit/status fingerprint.
+- **Pool Isolation, Rate Limiting & Caching:** Database sessions are closed before external AI/Redis calls, per-user requests are rate-limited via atomic Redis Lua windows (`429` + `Retry-After`), concurrent LLM calls are bounded across replicas via distributed Redis ZSET leases (`AI_MAX_CONCURRENT_REQUESTS`), and LLM responses are cached under `ai:brief:v2:` keyed by repository commit/status fingerprint and request parameters.
+- **Bundled Prompt & Hardened Graph Context:** The Impact Analyst system prompt is bundled inside `backend/app/services/ai/prompts.py` (removing runtime `.antigravity` mount and `pyyaml` dependencies). LLM prompts include traversal direction/depth, target symbol location, induced dependency edges, and cross-repo contracts (`max_nodes=250` canvas parity), with inline signature secret scrubbing, escaped `<untrusted_*>` delimiters, and `provider`/`model`/`truncated` response attribution.
 
 | Variable | Default | Notes |
 | :--- | :--- | :--- |
 | `AI_PROVIDER` | `auto` | Provider mode (`auto` tries Gemini then OpenAI; or `gemini`, `openai`, `heuristic`) |
 | `GEMINI_API_KEY` | unset | Google Gemini API key (sent via `x-goog-api-key` header) |
-| `GEMINI_MODEL` | spec / `gemini-2.5-flash` | Overrides the model declared in `impact-analyst.md` |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Google Gemini model identifier (bundled prompt default) |
 | `OPENAI_API_KEY` | unset | OpenAI API key |
 | `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI chat model identifier |
 | `AI_TIMEOUT_SECONDS` | `20.0` | Upstream LLM request timeout (`1.0..120.0` seconds) |
 | `AI_RATE_LIMIT_PER_MINUTE` | `20` | Per-user rolling 60-second request cap (`1..1000`) |
 | `AI_MAX_CONCURRENT_REQUESTS` | `10` | Distributed concurrent in-flight LLM request cap (`1..100`) |
 | `AI_CACHE_TTL_SECONDS` | `900` | Commit-aware LLM response cache TTL in seconds (`0` disables caching) |
-| `ANTIGRAVITY_DIR` | `/app/.antigravity` | Directory containing `subagents/impact-analyst.md` |
 
 ---
 

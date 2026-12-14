@@ -7,6 +7,7 @@ export type BadgeVariant =
   | 'navy'
   | 'amber'
   | 'crimson'
+  | 'crimson-solid'
   | 'azure'
   | 'outline';
 
@@ -23,6 +24,7 @@ const BADGE_CLASSES: Record<BadgeVariant, string> = {
   navy: 'bg-navy-50/[0.05] text-ink-secondary border border-border-hairline',
   amber: 'bg-bridge-500/12 text-bridge-300 border border-bridge-400/25',
   crimson: 'bg-crimson-500/12 text-crimson-300 border border-crimson-400/25',
+  'crimson-solid': 'bg-crimson-500/85 text-navy-50 border border-crimson-400/45',
   azure: 'bg-azure-500/12 text-azure-300 border border-azure-400/25',
   outline: 'bg-transparent text-ink-muted border border-border-subtle',
 };

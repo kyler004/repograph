@@ -281,6 +281,7 @@ def build_brief_cache_key(
     node_id: UUID,
     direction: BlastDirection,
     depth: int,
+    max_nodes: int = 250,
     change_description: str | None,
     repo_fingerprint: list[tuple[str, str | None, str | None]],
     provider_targets: list[tuple[str, str]],
@@ -290,6 +291,7 @@ def build_brief_cache_key(
         "node_id": str(node_id),
         "direction": direction,
         "depth": depth,
+        "max_nodes": max_nodes,
         "change_description": (change_description or "").strip(),
         "repo_fingerprint": [list(item) for item in repo_fingerprint],
         "provider_targets": [list(item) for item in provider_targets],
@@ -297,7 +299,7 @@ def build_brief_cache_key(
     }
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-    return f"ai:brief:v1:{digest}"
+    return f"ai:brief:v2:{digest}"
 
 
 async def get_cached_brief(cache_key: str) -> ImpactBriefResponse | None:

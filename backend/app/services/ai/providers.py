@@ -10,7 +10,8 @@ from pydantic import ValidationError
 
 from app.core.config import Settings, validate_ai_model_name
 from app.core.crypto import redact_secret_text
-from app.schemas.ai import LLMImpactBriefOutput
+from app.schemas.ai import LLMImpactBriefOutput, ProviderName
+from app.services.ai.prompts import DEFAULT_GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -76,13 +77,13 @@ async def close_ai_http_client() -> None:
 
 
 class LLMProvider(Protocol):
-    name: str
+    name: ProviderName
     model: str
 
     async def generate(
         self,
         system_prompt: str,
-        user_payload: dict[str, Any],
+        user_payload: str | dict[str, Any],
         *,
         timeout: float,
     ) -> LLMImpactBriefOutput: ...
@@ -118,19 +119,20 @@ class GeminiProvider:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._api_key = api_key.strip()
-        self.name = "gemini"
+        self.name: ProviderName = "gemini"
         self.model = validate_ai_model_name(model, field_name="Gemini model")
         self._client = client
 
     async def generate(
         self,
         system_prompt: str,
-        user_payload: dict[str, Any],
+        user_payload: str | dict[str, Any],
         *,
         timeout: float,
     ) -> LLMImpactBriefOutput:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         client = self._client or get_ai_http_client()
+        user_text = user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
 
         try:
             resp = await client.post(
@@ -141,7 +143,7 @@ class GeminiProvider:
                 },
                 json={
                     "system_instruction": {"parts": [{"text": system_prompt}]},
-                    "contents": [{"parts": [{"text": json.dumps(user_payload)}]}],
+                    "contents": [{"parts": [{"text": user_text}]}],
                     "generationConfig": {
                         "responseMimeType": "application/json",
                         "responseSchema": self._RESPONSE_SCHEMA,
@@ -256,18 +258,19 @@ class OpenAIProvider:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._api_key = api_key.strip()
-        self.name = "openai"
+        self.name: ProviderName = "openai"
         self.model = validate_ai_model_name(model, field_name="OpenAI model")
         self._client = client
 
     async def generate(
         self,
         system_prompt: str,
-        user_payload: dict[str, Any],
+        user_payload: str | dict[str, Any],
         *,
         timeout: float,
     ) -> LLMImpactBriefOutput:
         client = self._client or get_ai_http_client()
+        user_text = user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
         try:
             resp = await client.post(
                 "https://api.openai.com/v1/chat/completions",
@@ -280,7 +283,7 @@ class OpenAIProvider:
                     "response_format": self._RESPONSE_FORMAT,
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": json.dumps(user_payload)},
+                        {"role": "user", "content": user_text},
                     ],
                 },
                 timeout=timeout,
@@ -337,23 +340,8 @@ class OpenAIProvider:
             ) from exc
 
 
-def _resolve_gemini_model(settings: Settings, spec_meta: dict[str, Any]) -> str:
-    if settings.GEMINI_MODEL:
-        return settings.GEMINI_MODEL
-    if "model" in spec_meta:
-        try:
-            return validate_ai_model_name(spec_meta["model"], field_name="spec Gemini model")
-        except ValueError:
-            logger.warning(
-                "Invalid model name in impact-analyst spec; falling back to gemini-2.5-flash"
-            )
-            return "gemini-2.5-flash"
-    return "gemini-2.5-flash"
-
-
 def build_provider_chain(
     settings: Settings,
-    spec_meta: dict[str, Any],
     *,
     client: httpx.AsyncClient | None = None,
 ) -> list[LLMProvider]:
@@ -362,17 +350,12 @@ def build_provider_chain(
 
     gemini_key = (settings.GEMINI_API_KEY or "").strip()
     openai_key = (settings.OPENAI_API_KEY or "").strip()
+    gemini_model = settings.GEMINI_MODEL or DEFAULT_GEMINI_MODEL
 
     if settings.AI_PROVIDER == "gemini":
         if not gemini_key:
             return []
-        return [
-            GeminiProvider(
-                gemini_key,
-                _resolve_gemini_model(settings, spec_meta),
-                client=client,
-            )
-        ]
+        return [GeminiProvider(gemini_key, gemini_model, client=client)]
 
     if settings.AI_PROVIDER == "openai":
         if not openai_key:
@@ -381,13 +364,7 @@ def build_provider_chain(
 
     chain: list[LLMProvider] = []
     if gemini_key:
-        chain.append(
-            GeminiProvider(
-                gemini_key,
-                _resolve_gemini_model(settings, spec_meta),
-                client=client,
-            )
-        )
+        chain.append(GeminiProvider(gemini_key, gemini_model, client=client))
     if openai_key:
         chain.append(OpenAIProvider(openai_key, settings.OPENAI_MODEL, client=client))
     return chain
