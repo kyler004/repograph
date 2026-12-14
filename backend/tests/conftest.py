@@ -30,7 +30,6 @@ from app.core.rate_limit import reset_rate_limiter_state  # noqa: E402
 from app.core.redis_client import reset_shared_redis_client  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.ai.guardrails import reset_ai_guardrails_state  # noqa: E402
-from app.services.impact_brief_service import clear_spec_cache  # noqa: E402
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
@@ -72,7 +71,6 @@ def clean_db(ensure_schema: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("CELERY_TASK_ALWAYS_EAGER", "true")
     monkeypatch.setenv("ALLOW_LOCAL_GIT_URLS", "true")
     get_settings.cache_clear()
-    clear_spec_cache()
     reset_ai_guardrails_state()
     reset_rate_limiter_state()
     reset_shared_redis_client()
@@ -85,7 +83,6 @@ def clean_db(ensure_schema: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     yield storage_dir
 
     get_settings.cache_clear()
-    clear_spec_cache()
     reset_ai_guardrails_state()
     reset_rate_limiter_state()
     reset_shared_redis_client()

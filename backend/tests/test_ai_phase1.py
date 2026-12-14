@@ -27,6 +27,7 @@ from app.services.ai.heuristic import (
     compute_risk_level,
     compute_subgraph_stats,
 )
+from app.services.ai.prompts import DEFAULT_GEMINI_MODEL, get_impact_analyst_prompt
 from app.services.ai.providers import (
     AIProviderError,
     GeminiProvider,
@@ -34,7 +35,6 @@ from app.services.ai.providers import (
     build_provider_chain,
     set_ai_http_client,
 )
-from app.services.impact_brief_service import clear_spec_cache
 
 
 def test_redact_secret_text_scrubs_ai_headers_query_params_and_raw_keys() -> None:
@@ -563,15 +563,36 @@ async def test_openai_provider_uses_configured_model_json_schema_and_redacts_401
     assert secret_key not in exc_info.value.reason
 
 
-def test_build_provider_chain_rejects_malicious_spec_model() -> None:
-    settings = Settings(_env_file=None, GEMINI_API_KEY="AIzaSyFakeKey", AI_PROVIDER="gemini")
-    chain = build_provider_chain(settings, {"model": "../../v1/other?x=1"})
-    assert len(chain) == 1
-    assert chain[0].model == "gemini-2.5-flash"
+def test_bundled_prompt_and_default_gemini_model() -> None:
+    prompt_text, prompt_hash = get_impact_analyst_prompt()
+    assert len(prompt_hash) == 16
+    assert "risk_level" in prompt_text
+    assert "summary" in prompt_text
+    assert "breaking_risks" in prompt_text
+    assert "migration_checklist_markdown" in prompt_text
+    assert "<untrusted_graph_context>" in prompt_text
+    assert "<untrusted_change_description>" in prompt_text
+    output_section = prompt_text.split("## Required Output Structure (JSON)", 1)[1]
+    assert "impacted_repositories" not in output_section
 
-    chain_none = build_provider_chain(settings, {"model": None})
-    assert len(chain_none) == 1
-    assert chain_none[0].model == "gemini-2.5-flash"
+    default_settings = Settings(
+        _env_file=None,
+        GEMINI_API_KEY="AIzaSyFakeKey",
+        AI_PROVIDER="gemini",
+    )
+    chain_default = build_provider_chain(default_settings)
+    assert len(chain_default) == 1
+    assert chain_default[0].model == DEFAULT_GEMINI_MODEL == "gemini-2.5-flash"
+
+    override_settings = Settings(
+        _env_file=None,
+        GEMINI_API_KEY="AIzaSyFakeKey",
+        AI_PROVIDER="gemini",
+        GEMINI_MODEL="gemini-2.5-pro",
+    )
+    chain_override = build_provider_chain(override_settings)
+    assert len(chain_override) == 1
+    assert chain_override[0].model == "gemini-2.5-pro"
 
 
 @pytest.mark.asyncio
@@ -707,68 +728,6 @@ async def test_impact_brief_endpoint_failover_empty_risks_and_atomic_fallback(
         finally:
             set_ai_http_client(None)
             await mock_bad.aclose()
-
-
-@pytest.mark.asyncio
-async def test_spec_loader_warns_on_missing_spec_or_bad_model_and_still_serves(
-    admin_client: AsyncClient,
-    fixture_git_repos: dict[str, Path],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    _repo_id, node_id = await _seed_billing_invoice_node(admin_client, fixture_git_repos)
-
-    missing_dir = tmp_path / "no_such_antigravity"
-    missing_dir.mkdir()
-    monkeypatch.setenv("ANTIGRAVITY_DIR", str(missing_dir))
-    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyFallbackTestKey")
-    get_settings.cache_clear()
-    clear_spec_cache()
-
-    called_urls: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        called_urls.append(str(request.url))
-        return httpx.Response(
-            200,
-            json={
-                "candidates": [
-                    {
-                        "content": {
-                            "parts": [
-                                {
-                                    "text": json.dumps(
-                                        {
-                                            "risk_level": "Medium",
-                                            "summary": "Fallback spec prompt worked.",
-                                            "breaking_risks": ["Risk 1"],
-                                            "migration_checklist_markdown": "- [ ] Item",
-                                        }
-                                    )
-                                }
-                            ]
-                        }
-                    }
-                ]
-            },
-        )
-
-    caplog.set_level(logging.WARNING)
-    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    set_ai_http_client(mock_client)
-    try:
-        resp = await admin_client.post(
-            "/api/v1/ai/impact-brief",
-            json={"node_id": node_id, "direction": "both", "depth": 3},
-        )
-        assert resp.status_code == 200
-        assert resp.json()["source_mode"] == "llm"
-        assert "Impact analyst spec not found" in caplog.text
-        assert any("gemini-2.5-flash:generateContent" in u for u in called_urls)
-    finally:
-        set_ai_http_client(None)
-        await mock_client.aclose()
 
 
 def _gemini_ok_response(

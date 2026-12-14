@@ -2,7 +2,6 @@ import binascii
 import json
 import re
 from functools import lru_cache
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from cryptography.fernet import Fernet
@@ -43,7 +42,6 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379/0"
 
     REPO_STORAGE_DIR: str = "/var/data/repograph/repos"
-    ANTIGRAVITY_DIR: str = ""
 
     ALLOW_LOCAL_GIT_URLS: bool = False
     ALLOW_PRIVATE_GIT_HOSTS: bool = False
@@ -166,18 +164,6 @@ class Settings(BaseSettings):
                 raise RuntimeError(
                     "APP_ENV=production requires COOKIE_SECURE=true."
                 )
-
-    def resolve_antigravity_dir(self) -> Path:
-        if self.ANTIGRAVITY_DIR:
-            candidate = Path(self.ANTIGRAVITY_DIR)
-            if candidate.exists():
-                return candidate
-        app_candidate = Path("/app/.antigravity")
-        if app_candidate.exists():
-            return app_candidate
-        # Fallback relative to repository root (backend/app/core/config.py -> ../../..)
-        repo_root = Path(__file__).resolve().parents[3]
-        return repo_root / ".antigravity"
 
 
 @lru_cache

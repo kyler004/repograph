@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from app.core.config import Settings, validate_ai_model_name
 from app.core.crypto import redact_secret_text
 from app.schemas.ai import LLMImpactBriefOutput
+from app.services.ai.prompts import DEFAULT_GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -337,23 +338,8 @@ class OpenAIProvider:
             ) from exc
 
 
-def _resolve_gemini_model(settings: Settings, spec_meta: dict[str, Any]) -> str:
-    if settings.GEMINI_MODEL:
-        return settings.GEMINI_MODEL
-    if "model" in spec_meta:
-        try:
-            return validate_ai_model_name(spec_meta["model"], field_name="spec Gemini model")
-        except ValueError:
-            logger.warning(
-                "Invalid model name in impact-analyst spec; falling back to gemini-2.5-flash"
-            )
-            return "gemini-2.5-flash"
-    return "gemini-2.5-flash"
-
-
 def build_provider_chain(
     settings: Settings,
-    spec_meta: dict[str, Any],
     *,
     client: httpx.AsyncClient | None = None,
 ) -> list[LLMProvider]:
@@ -362,17 +348,12 @@ def build_provider_chain(
 
     gemini_key = (settings.GEMINI_API_KEY or "").strip()
     openai_key = (settings.OPENAI_API_KEY or "").strip()
+    gemini_model = settings.GEMINI_MODEL or DEFAULT_GEMINI_MODEL
 
     if settings.AI_PROVIDER == "gemini":
         if not gemini_key:
             return []
-        return [
-            GeminiProvider(
-                gemini_key,
-                _resolve_gemini_model(settings, spec_meta),
-                client=client,
-            )
-        ]
+        return [GeminiProvider(gemini_key, gemini_model, client=client)]
 
     if settings.AI_PROVIDER == "openai":
         if not openai_key:
@@ -381,13 +362,7 @@ def build_provider_chain(
 
     chain: list[LLMProvider] = []
     if gemini_key:
-        chain.append(
-            GeminiProvider(
-                gemini_key,
-                _resolve_gemini_model(settings, spec_meta),
-                client=client,
-            )
-        )
+        chain.append(GeminiProvider(gemini_key, gemini_model, client=client))
     if openai_key:
         chain.append(OpenAIProvider(openai_key, settings.OPENAI_MODEL, client=client))
     return chain
