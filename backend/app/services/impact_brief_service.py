@@ -19,6 +19,7 @@ from app.services.ai.guardrails import (
     set_cached_brief,
 )
 from app.services.ai.heuristic import build_heuristic_brief, compute_subgraph_stats
+from app.services.ai.prompt_builder import build_impact_brief_prompt
 from app.services.ai.prompts import get_impact_analyst_prompt
 from app.services.ai.providers import AIProviderError, build_provider_chain
 from app.services.graph_service import get_blast_radius
@@ -36,39 +37,6 @@ class ImpactBriefContext:
     target: dict[str, Any]
     subgraph: dict[str, Any]
     repo_fingerprint: list[tuple[str, str | None, str | None]]
-
-
-def _build_llm_prompts(
-    target: dict[str, Any],
-    subgraph: dict[str, Any],
-    instructions: str,
-    change_description: str | None,
-) -> tuple[str, dict[str, Any]]:
-    compact_nodes = [
-        {
-            "repo": n["repo_name"],
-            "type": n["node_type"],
-            "name": n["name"],
-            "file": f"{n['file_path']}:{n['start_line']}",
-            "depth": n["depth"],
-            "route": n["normalized_route"],
-            "signature": n["signature"],
-        }
-        for n in subgraph["nodes"][:60]
-    ]
-    prompt_payload = {
-        "target": {
-            "qualified_name": target["qualified_name"],
-            "node_type": target["node_type"],
-            "signature": target["signature"],
-            "normalized_route": target["normalized_route"],
-            "change_description": change_description,
-        },
-        "metrics": subgraph["metrics"],
-        "subgraph_nodes": compact_nodes,
-    }
-    system_prompt = instructions
-    return system_prompt, prompt_payload
 
 
 async def load_impact_brief_context(
@@ -131,7 +99,7 @@ async def generate_impact_brief_from_context(
     stats = compute_subgraph_stats(target, subgraph, context.direction)
 
     settings = get_settings()
-    instructions, prompt_hash = get_impact_analyst_prompt()
+    _instructions, prompt_hash = get_impact_analyst_prompt()
     providers = build_provider_chain(settings)
     if not providers:
         return build_heuristic_brief(target, subgraph, stats, change_description)
@@ -149,10 +117,13 @@ async def generate_impact_brief_from_context(
     if cached is not None:
         return cached
 
-    system_prompt, prompt_payload = _build_llm_prompts(
+    system_prompt, user_message = build_impact_brief_prompt(
         target=target,
         subgraph=subgraph,
-        instructions=instructions,
+        stats=stats,
+        direction=context.direction,
+        depth=context.depth,
+        max_nodes=150,
         change_description=change_description,
     )
 
@@ -162,7 +133,7 @@ async def generate_impact_brief_from_context(
                 try:
                     llm_output = await provider.generate(
                         system_prompt,
-                        prompt_payload,
+                        user_message,
                         timeout=settings.AI_TIMEOUT_SECONDS,
                     )
                     response = ImpactBriefResponse(

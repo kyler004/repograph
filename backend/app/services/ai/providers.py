@@ -83,7 +83,7 @@ class LLMProvider(Protocol):
     async def generate(
         self,
         system_prompt: str,
-        user_payload: dict[str, Any],
+        user_payload: str | dict[str, Any],
         *,
         timeout: float,
     ) -> LLMImpactBriefOutput: ...
@@ -126,12 +126,13 @@ class GeminiProvider:
     async def generate(
         self,
         system_prompt: str,
-        user_payload: dict[str, Any],
+        user_payload: str | dict[str, Any],
         *,
         timeout: float,
     ) -> LLMImpactBriefOutput:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         client = self._client or get_ai_http_client()
+        user_text = user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
 
         try:
             resp = await client.post(
@@ -142,7 +143,7 @@ class GeminiProvider:
                 },
                 json={
                     "system_instruction": {"parts": [{"text": system_prompt}]},
-                    "contents": [{"parts": [{"text": json.dumps(user_payload)}]}],
+                    "contents": [{"parts": [{"text": user_text}]}],
                     "generationConfig": {
                         "responseMimeType": "application/json",
                         "responseSchema": self._RESPONSE_SCHEMA,
@@ -264,11 +265,12 @@ class OpenAIProvider:
     async def generate(
         self,
         system_prompt: str,
-        user_payload: dict[str, Any],
+        user_payload: str | dict[str, Any],
         *,
         timeout: float,
     ) -> LLMImpactBriefOutput:
         client = self._client or get_ai_http_client()
+        user_text = user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
         try:
             resp = await client.post(
                 "https://api.openai.com/v1/chat/completions",
@@ -281,7 +283,7 @@ class OpenAIProvider:
                     "response_format": self._RESPONSE_FORMAT,
                     "messages": [
                         {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": json.dumps(user_payload)},
+                        {"role": "user", "content": user_text},
                     ],
                 },
                 timeout=timeout,
