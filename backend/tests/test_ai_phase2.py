@@ -9,6 +9,8 @@ import pytest
 from httpx import AsyncClient
 
 from app.core.config import get_settings
+from app.schemas.ai import ImpactBriefRequest
+from app.services.ai.guardrails import build_brief_cache_key, reset_ai_guardrails_state
 from app.services.ai.heuristic import compute_subgraph_stats
 from app.services.ai.prompt_builder import (
     PROMPT_MAX_NEIGHBOR_NODES,
@@ -385,3 +387,170 @@ async def test_impact_brief_endpoint_sends_delimited_edge_aware_context_to_llm(
     finally:
         set_ai_http_client(None)
         await mock_client.aclose()
+
+
+def test_cache_key_v2_and_max_nodes_isolation() -> None:
+    req_default = ImpactBriefRequest(node_id=uuid.uuid4())
+    assert req_default.max_nodes == 250
+
+    nid = uuid.uuid4()
+    k250 = build_brief_cache_key(
+        node_id=nid,
+        direction="both",
+        depth=3,
+        max_nodes=250,
+        change_description=None,
+        repo_fingerprint=[],
+        provider_targets=[("gemini", "gemini-2.5-flash")],
+        spec_hash="abcd1234",
+    )
+    k50 = build_brief_cache_key(
+        node_id=nid,
+        direction="both",
+        depth=3,
+        max_nodes=50,
+        change_description=None,
+        repo_fingerprint=[],
+        provider_targets=[("gemini", "gemini-2.5-flash")],
+        spec_hash="abcd1234",
+    )
+    assert k250.startswith("ai:brief:v2:")
+    assert k50.startswith("ai:brief:v2:")
+    assert k250 != k50
+
+
+@pytest.mark.asyncio
+async def test_impact_brief_max_nodes_truncation_and_provider_model_metadata(
+    admin_client: AsyncClient,
+    fixture_git_repos: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    r1 = await admin_client.post(
+        "/api/v1/repos",
+        json={
+            "name": "billing-api",
+            "git_url": fixture_git_repos["billing_api"].as_uri(),
+            "default_branch": "main",
+        },
+    )
+    assert r1.status_code == 201, r1.text
+
+    search_resp = await admin_client.get("/api/v1/symbols/search", params={"q": "create_invoice"})
+    node_id = next(n["id"] for n in search_resp.json() if n["name"] == "create_invoice")
+
+    # 1. Heuristic fallback sets provider="heuristic", model=None, truncated=True when max_nodes=1
+    resp_heur = await admin_client.post(
+        "/api/v1/ai/impact-brief",
+        json={"node_id": node_id, "direction": "both", "depth": 4, "max_nodes": 1},
+    )
+    assert resp_heur.status_code == 200, resp_heur.text
+    d_heur = resp_heur.json()
+    assert d_heur["source_mode"] == "heuristic"
+    assert d_heur["provider"] == "heuristic"
+    assert d_heur["model"] is None
+    assert d_heur["truncated"] is True
+
+    # 2. Gemini success sets provider="gemini", model="gemini-2.5-flash", truncated=False with default max_nodes=250
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyAttrKey")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-attr-openai-key")
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-4o-mini")
+    get_settings.cache_clear()
+
+    captured_max_nodes: list[int] = []
+
+    def gemini_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        ctx = json.loads(
+            _extract_tagged_section(
+                body["contents"][0]["parts"][0]["text"],
+                "untrusted_graph_context",
+            )
+        )
+        captured_max_nodes.append(ctx["traversal"]["max_nodes"])
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "finishReason": "STOP",
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "risk_level": "Medium",
+                                            "summary": "Gemini summary.",
+                                            "breaking_risks": ["Risk A"],
+                                            "migration_checklist_markdown": "- [ ] Check A",
+                                        }
+                                    )
+                                }
+                            ]
+                        },
+                    }
+                ]
+            },
+        )
+
+    mock_gemini = httpx.AsyncClient(transport=httpx.MockTransport(gemini_handler))
+    set_ai_http_client(mock_gemini)
+    try:
+        resp_gem = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 4},
+        )
+        assert resp_gem.status_code == 200, resp_gem.text
+        d_gem = resp_gem.json()
+        assert d_gem["source_mode"] == "llm"
+        assert d_gem["provider"] == "gemini"
+        assert d_gem["model"] == "gemini-2.5-flash"
+        assert d_gem["truncated"] is False
+        assert captured_max_nodes == [250]
+    finally:
+        set_ai_http_client(None)
+        await mock_gemini.aclose()
+
+    # 3. Gemini failure -> OpenAI failover sets provider="openai", model="gpt-4o-mini", and max_nodes=2 -> truncated=True
+    reset_ai_guardrails_state()
+
+    def failover_handler(request: httpx.Request) -> httpx.Response:
+        if "generativelanguage.googleapis.com" in str(request.url):
+            return httpx.Response(503, json={"error": "unavailable"})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "risk_level": "High",
+                                    "summary": "OpenAI failover summary.",
+                                    "breaking_risks": ["Risk B"],
+                                    "migration_checklist_markdown": "- [ ] Check B",
+                                }
+                            )
+                        },
+                    }
+                ]
+            },
+        )
+
+    mock_failover = httpx.AsyncClient(transport=httpx.MockTransport(failover_handler))
+    set_ai_http_client(mock_failover)
+    try:
+        resp_oai = await admin_client.post(
+            "/api/v1/ai/impact-brief",
+            json={"node_id": node_id, "direction": "both", "depth": 4, "max_nodes": 2},
+        )
+        assert resp_oai.status_code == 200, resp_oai.text
+        d_oai = resp_oai.json()
+        assert d_oai["source_mode"] == "llm"
+        assert d_oai["provider"] == "openai"
+        assert d_oai["model"] == "gpt-4o-mini"
+        assert d_oai["truncated"] is True
+    finally:
+        set_ai_http_client(None)
+        await mock_failover.aclose()
+

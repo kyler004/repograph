@@ -39,6 +39,7 @@ async def impact_brief_endpoint(
             node_id=payload.node_id,
             direction=payload.direction,
             depth=payload.depth,
+            max_nodes=payload.max_nodes,
         )
     finally:
         await session.close()

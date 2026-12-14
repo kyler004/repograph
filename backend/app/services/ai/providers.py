@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings, validate_ai_model_name
 from app.core.crypto import redact_secret_text
-from app.schemas.ai import LLMImpactBriefOutput
+from app.schemas.ai import LLMImpactBriefOutput, ProviderName
 from app.services.ai.prompts import DEFAULT_GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
@@ -77,7 +77,7 @@ async def close_ai_http_client() -> None:
 
 
 class LLMProvider(Protocol):
-    name: str
+    name: ProviderName
     model: str
 
     async def generate(
@@ -119,7 +119,7 @@ class GeminiProvider:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._api_key = api_key.strip()
-        self.name = "gemini"
+        self.name: ProviderName = "gemini"
         self.model = validate_ai_model_name(model, field_name="Gemini model")
         self._client = client
 
@@ -258,7 +258,7 @@ class OpenAIProvider:
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._api_key = api_key.strip()
-        self.name = "openai"
+        self.name: ProviderName = "openai"
         self.model = validate_ai_model_name(model, field_name="OpenAI model")
         self._client = client
 

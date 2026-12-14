@@ -37,6 +37,7 @@ class ImpactBriefContext:
     target: dict[str, Any]
     subgraph: dict[str, Any]
     repo_fingerprint: list[tuple[str, str | None, str | None]]
+    max_nodes: int = 250
 
 
 async def load_impact_brief_context(
@@ -44,13 +45,14 @@ async def load_impact_brief_context(
     node_id: UUID,
     direction: BlastDirection = "both",
     depth: int = 3,
+    max_nodes: int = 250,
 ) -> ImpactBriefContext | None:
     subgraph = await get_blast_radius(
         session=session,
         node_id=node_id,
         direction=direction,
         depth=depth,
-        max_nodes=150,
+        max_nodes=max_nodes,
     )
     if subgraph is None:
         return None
@@ -87,6 +89,7 @@ async def load_impact_brief_context(
         target=target,
         subgraph=subgraph,
         repo_fingerprint=repo_fingerprint,
+        max_nodes=max_nodes,
     )
 
 
@@ -108,6 +111,7 @@ async def generate_impact_brief_from_context(
         node_id=context.node_id,
         direction=context.direction,
         depth=context.depth,
+        max_nodes=context.max_nodes,
         change_description=change_description,
         repo_fingerprint=context.repo_fingerprint,
         provider_targets=[(p.name, p.model) for p in providers],
@@ -123,7 +127,7 @@ async def generate_impact_brief_from_context(
         stats=stats,
         direction=context.direction,
         depth=context.depth,
-        max_nodes=150,
+        max_nodes=context.max_nodes,
         change_description=change_description,
     )
 
@@ -141,12 +145,15 @@ async def generate_impact_brief_from_context(
                         qualified_name=target["qualified_name"],
                         risk_level=llm_output.risk_level,
                         source_mode="llm",
+                        provider=provider.name,
+                        model=provider.model,
                         summary=llm_output.summary,
                         impacted_repositories=stats.impacted_repositories,
                         breaking_risks=llm_output.breaking_risks,
                         migration_checklist_markdown=llm_output.migration_checklist_markdown,
                         total_impacted_nodes=stats.total_impacted_nodes,
                         cross_repo_edges=stats.cross_repo_edges,
+                        truncated=bool(subgraph["metrics"].get("truncated", False)),
                     )
                     await set_cached_brief(cache_key, response)
                     return response
@@ -173,12 +180,14 @@ async def generate_impact_brief(
     direction: BlastDirection = "both",
     depth: int = 3,
     change_description: str | None = None,
+    max_nodes: int = 250,
 ) -> ImpactBriefResponse | None:
     context = await load_impact_brief_context(
         session=session,
         node_id=node_id,
         direction=direction,
         depth=depth,
+        max_nodes=max_nodes,
     )
     if context is None:
         return None
