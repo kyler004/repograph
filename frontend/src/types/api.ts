@@ -235,17 +235,22 @@ export interface ImpactedRepoSummary {
   direct_callers: number;
 }
 
+export type AIProvider = 'gemini' | 'openai' | 'heuristic';
+
 export interface ImpactBriefResponse {
   node_id: string;
   qualified_name: string;
   risk_level: RiskLevel;
   source_mode: 'llm' | 'heuristic';
+  provider?: AIProvider | null;
+  model?: string | null;
   summary: string;
   impacted_repositories: ImpactedRepoSummary[];
   breaking_risks: string[];
   migration_checklist_markdown: string;
   total_impacted_nodes: number;
   cross_repo_edges: number;
+  truncated?: boolean;
 }
 
 export type UserRole = 'admin' | 'viewer';

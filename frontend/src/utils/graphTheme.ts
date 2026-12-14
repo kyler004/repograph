@@ -1,5 +1,5 @@
 import type { BadgeVariant } from '../components/ui';
-import type { NodeType, RiskLevel } from '../types/api';
+import type { ImpactBriefResponse, NodeType, RiskLevel } from '../types/api';
 
 const REPO_PALETTE = [
   '#389440', // Signal Green (primary service)
@@ -74,6 +74,7 @@ export function getNodeTypeLabel(nodeType: NodeType): string {
 export function getRiskBadgeVariant(risk: RiskLevel): BadgeVariant {
   switch (risk) {
     case 'Critical':
+      return 'crimson-solid';
     case 'High':
       return 'crimson';
     case 'Medium':
@@ -81,4 +82,17 @@ export function getRiskBadgeVariant(risk: RiskLevel): BadgeVariant {
     case 'Low':
       return 'signal';
   }
+}
+
+export function getBriefProviderLabel(brief: ImpactBriefResponse): string {
+  if (brief.source_mode === 'heuristic' || brief.provider === 'heuristic') {
+    return 'Graph Rubric';
+  }
+  if (brief.provider === 'gemini') {
+    return 'Gemini AI';
+  }
+  if (brief.provider === 'openai') {
+    return 'OpenAI';
+  }
+  return 'AI Model';
 }

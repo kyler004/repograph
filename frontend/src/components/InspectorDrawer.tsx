@@ -18,7 +18,11 @@ import type {
   ImpactBriefResponse,
   SymbolSourceResponse,
 } from '../types/api';
-import { getNodeTypeLabel, getRiskBadgeVariant } from '../utils/graphTheme';
+import {
+  getBriefProviderLabel,
+  getNodeTypeLabel,
+  getRiskBadgeVariant,
+} from '../utils/graphTheme';
 import {
   AlertBanner,
   Badge,
@@ -96,16 +100,51 @@ export function InspectorDrawer({
   const [brief, setBrief] = useState<ImpactBriefResponse | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState<string | null>(null);
+  const [briefSnapshot, setBriefSnapshot] = useState<{
+    nodeId: string;
+    direction: BlastDirection;
+    depth: number;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   const highlightLineRef = useRef<HTMLDivElement>(null);
+  const briefAbortRef = useRef<AbortController | null>(null);
+  const briefRequestIdRef = useRef(0);
+  const copyTimeoutRef = useRef<number | null>(null);
 
-  // Fetch symbol source whenever selectedNodeId changes
+  // Abort in-flight brief requests and clear timers on unmount
   useEffect(() => {
+    return () => {
+      briefAbortRef.current?.abort();
+      briefAbortRef.current = null;
+      if (copyTimeoutRef.current !== null) {
+        window.clearTimeout(copyTimeoutRef.current);
+        copyTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  // Fetch symbol source and cancel/reset AI brief state whenever selectedNodeId changes
+  useEffect(() => {
+    briefAbortRef.current?.abort();
+    briefAbortRef.current = null;
+    briefRequestIdRef.current += 1;
+    if (copyTimeoutRef.current !== null) {
+      window.clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = null;
+    }
+    setBrief(null);
+    setBriefError(null);
+    setBriefLoading(false);
+    setBriefSnapshot(null);
+    setChangeDesc('');
+    setCopied(false);
+    setCopyError(null);
+
     if (!selectedNodeId) {
       setSourceData(null);
       setTokenLines([]);
-      setBrief(null);
       return;
     }
 
@@ -113,8 +152,6 @@ export function InspectorDrawer({
     let cancelled = false;
     setSourceLoading(true);
     setSourceError(null);
-    setBrief(null);
-    setBriefError(null);
 
     apiClient
       .getSymbolSource(selectedNodeId, controller.signal)
@@ -161,28 +198,96 @@ export function InspectorDrawer({
 
   const handleGenerateBrief = async () => {
     if (!selectedNodeId) return;
+    briefAbortRef.current?.abort();
+    const controller = new AbortController();
+    briefAbortRef.current = controller;
+    const requestId = ++briefRequestIdRef.current;
+    const reqNodeId = selectedNodeId;
+    const reqDirection = direction;
+    const reqDepth = depth;
+
     setBriefLoading(true);
     setBriefError(null);
     try {
       const resp = await apiClient.generateImpactBrief({
-        nodeId: selectedNodeId,
-        direction,
-        depth,
+        nodeId: reqNodeId,
+        direction: reqDirection,
+        depth: reqDepth,
+        maxNodes: 250,
         changeDescription: changeDesc.trim() || undefined,
+        signal: controller.signal,
       });
+      if (requestId !== briefRequestIdRef.current || controller.signal.aborted) {
+        return;
+      }
       setBrief(resp);
+      setBriefSnapshot({ nodeId: reqNodeId, direction: reqDirection, depth: reqDepth });
     } catch (err) {
-      setBriefError(err instanceof Error ? err.message : 'Failed to generate impact brief');
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        (err as { name?: string })?.name === 'AbortError';
+      if (!isAbort && requestId === briefRequestIdRef.current) {
+        setBriefError(err instanceof Error ? err.message : 'Failed to generate impact brief');
+      }
     } finally {
-      setBriefLoading(false);
+      if (requestId === briefRequestIdRef.current) {
+        if (briefAbortRef.current === controller) {
+          briefAbortRef.current = null;
+        }
+        setBriefLoading(false);
+      }
     }
   };
 
   const handleCopyChecklist = async () => {
     if (!brief) return;
-    await navigator.clipboard.writeText(brief.migration_checklist_markdown);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    const text = brief.migration_checklist_markdown;
+    let copiedOk = false;
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        copiedOk = true;
+      } catch {
+        copiedOk = false;
+      }
+    }
+
+    if (!copiedOk && typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      textarea.style.pointerEvents = 'none';
+      document.body.appendChild(textarea);
+      try {
+        textarea.select();
+        copiedOk = document.execCommand('copy');
+      } catch {
+        copiedOk = false;
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+
+    if (copyTimeoutRef.current !== null) {
+      window.clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = null;
+    }
+
+    if (copiedOk) {
+      setCopyError(null);
+      setCopied(true);
+      copyTimeoutRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimeoutRef.current = null;
+      }, 1800);
+    } else {
+      setCopied(false);
+      setCopyError('Clipboard access unavailable — select and copy manually.');
+    }
   };
 
   if (collapsed) {
@@ -404,13 +509,48 @@ export function InspectorDrawer({
 
           {brief && (
             <div id="impact-brief-result" className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <Badge id="impact-risk-badge" variant={getRiskBadgeVariant(brief.risk_level)}>
-                  {brief.risk_level} Risk
-                </Badge>
-                <Badge variant={brief.source_mode === 'llm' ? 'cobalt' : 'navy'} mono>
-                  {brief.source_mode === 'llm' ? 'Antigravity AI' : 'Graph Rubric'}
-                </Badge>
+              {briefSnapshot &&
+                (briefSnapshot.direction !== direction || briefSnapshot.depth !== depth) && (
+                  <AlertBanner
+                    tone="warning"
+                    title="Graph controls changed"
+                    description={`Showing brief for ${briefSnapshot.direction} (${briefSnapshot.depth} hops). Canvas is now ${direction} (${depth} hops) — regenerate to update.`}
+                  />
+                )}
+
+              {brief.truncated && (
+                <AlertBanner
+                  tone="info"
+                  title="Subgraph truncated"
+                  description="Blast radius reached the 250-node cap; transitive symbols beyond the cap are omitted."
+                />
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <Badge id="impact-risk-badge" variant={getRiskBadgeVariant(brief.risk_level)}>
+                    {brief.risk_level} Risk
+                  </Badge>
+                  <Badge
+                    variant={brief.source_mode === 'llm' ? 'cobalt' : 'navy'}
+                    mono
+                    title={brief.model ?? undefined}
+                  >
+                    {getBriefProviderLabel(brief)}
+                  </Badge>
+                </div>
+                <div className="text-[11px] font-mono text-ink-muted break-all">
+                  {brief.qualified_name}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 divide-x divide-border-hairline border-y border-border-hairline bg-shell -mx-4">
+                <MetricTile label="Impacted Symbols" value={brief.total_impacted_nodes} />
+                <MetricTile
+                  label="Cross-Repo Links"
+                  value={brief.cross_repo_edges}
+                  tone={brief.cross_repo_edges > 0 ? 'amber' : 'default'}
+                />
               </div>
 
               <p className="text-xs leading-relaxed text-ink-secondary">{brief.summary}</p>
@@ -424,11 +564,14 @@ export function InspectorDrawer({
                     {brief.impacted_repositories.map((repo) => (
                       <div
                         key={repo.repo_name}
-                        className="py-2 flex items-center justify-between text-xs"
+                        className="py-2 flex items-center justify-between gap-2 text-xs"
                       >
-                        <span className="font-medium text-ink-primary">{repo.repo_name}</span>
-                        <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                        <span className="font-medium text-ink-primary truncate">
+                          {repo.repo_name}
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-ink-muted shrink-0">
                           {repo.affected_nodes} symbols · {repo.affected_files} files
+                          {repo.direct_callers > 0 ? ` · ${repo.direct_callers} direct` : ''}
                         </span>
                       </div>
                     ))}
@@ -472,6 +615,7 @@ export function InspectorDrawer({
                     {copied ? 'Copied' : 'Copy MD'}
                   </Button>
                 </div>
+                {copyError && <p className="text-[11px] text-crimson-300">{copyError}</p>}
                 <pre className="p-3 rounded-[var(--radius-sm)] bg-canvas border border-border-hairline text-[11px] font-mono text-ink-secondary whitespace-pre-wrap leading-relaxed">
                   {brief.migration_checklist_markdown}
                 </pre>
