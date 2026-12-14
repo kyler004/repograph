@@ -62,7 +62,6 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       REDIS_URL: redis://redis:6379/0
       REPO_STORAGE_DIR: /var/data/repograph/repos
-      ANTIGRAVITY_DIR: /app/.antigravity
       ALLOW_LOCAL_GIT_URLS: ${ALLOW_LOCAL_GIT_URLS:-true}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-30}
       WEBHOOK_RATE_LIMIT_PER_MINUTE: ${WEBHOOK_RATE_LIMIT_PER_MINUTE:-120}
@@ -87,8 +86,6 @@ services:
       RUN_MIGRATIONS: "false"
     ports:
       - "8000:8000"
-    volumes:
-      - ./.antigravity:/app/.antigravity:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
