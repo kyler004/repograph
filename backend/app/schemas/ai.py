@@ -61,3 +61,21 @@ class LLMImpactBriefOutput(BaseModel):
             if stripped:
                 cleaned.append(stripped)
         return cleaned
+
+
+class AIProviderStatus(BaseModel):
+    provider: Literal["gemini", "openai"]
+    model: str
+    circuit_open: bool = False
+
+
+class AIStatusResponse(BaseModel):
+    mode: Literal["auto", "gemini", "openai", "heuristic"]
+    effective_mode: SourceMode
+    configured_providers: list[AIProviderStatus]
+    fallback_mode: Literal["heuristic"] = "heuristic"
+    prompt_version: str
+    max_nodes_default: int = 250
+    rate_limit_per_minute: int
+    max_concurrent_requests: int
+    cache_ttl_seconds: int

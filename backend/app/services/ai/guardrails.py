@@ -6,7 +6,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
@@ -33,6 +33,8 @@ _ai_redis_override_set: bool = False
 
 _memory_brief_cache: dict[str, tuple[float, str]] = {}
 _semaphores: dict[tuple[int, int], asyncio.Semaphore] = {}
+_circuit_breakers: dict[str, tuple[int, float]] = {}
+_singleflight_tasks: dict[tuple[int, str], asyncio.Future[ImpactBriefResponse]] = {}
 _last_redis_warn_at: float = 0.0
 
 
@@ -87,6 +89,8 @@ def reset_ai_guardrails_state() -> None:
     global _ai_redis_override, _ai_redis_override_set, _last_redis_warn_at
     _memory_brief_cache.clear()
     _semaphores.clear()
+    _circuit_breakers.clear()
+    _singleflight_tasks.clear()
     _ai_redis_override = None
     _ai_redis_override_set = False
     _last_redis_warn_at = 0.0
@@ -293,3 +297,111 @@ async def set_cached_brief(cache_key: str, brief: ImpactBriefResponse) -> None:
             oldest_key = next(iter(_memory_brief_cache))
             _memory_brief_cache.pop(oldest_key, None)
     _memory_brief_cache[cache_key] = (now + ttl, payload)
+
+
+def _supports_circuit_redis(redis_client: Any | None) -> bool:
+    return redis_client is not None and all(
+        callable(getattr(redis_client, attr, None))
+        for attr in ("get", "incr", "expire", "setex", "delete")
+    )
+
+
+async def is_provider_circuit_open(provider: str) -> bool:
+    settings = get_settings()
+    if settings.AI_CIRCUIT_BREAKER_THRESHOLD <= 0:
+        return False
+
+    redis_client = get_ai_redis_client(settings)
+    if _supports_circuit_redis(redis_client):
+        try:
+            val = await redis_client.get(f"ai:cb:v1:open:{provider}")
+            return bool(val)
+        except (RedisError, OSError, TimeoutError) as exc:
+            _warn_redis_throttled("Redis circuit breaker read failed; using local state", exc)
+
+    state = _circuit_breakers.get(provider)
+    if state is None:
+        return False
+    _failures, open_until = state
+    if open_until > time.monotonic():
+        return True
+    if open_until > 0.0:
+        _circuit_breakers.pop(provider, None)
+    return False
+
+
+async def record_provider_success(provider: str) -> None:
+    _circuit_breakers.pop(provider, None)
+    redis_client = get_ai_redis_client()
+    if _supports_circuit_redis(redis_client):
+        try:
+            await redis_client.delete(
+                f"ai:cb:v1:fail:{provider}",
+                f"ai:cb:v1:open:{provider}",
+            )
+        except (RedisError, OSError, TimeoutError) as exc:
+            _warn_redis_throttled("Redis circuit breaker reset failed; continuing", exc)
+
+
+async def record_provider_failure(provider: str) -> bool:
+    settings = get_settings()
+    threshold = settings.AI_CIRCUIT_BREAKER_THRESHOLD
+    if threshold <= 0:
+        return False
+    cooldown = settings.AI_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+
+    redis_client = get_ai_redis_client(settings)
+    if _supports_circuit_redis(redis_client):
+        fail_key = f"ai:cb:v1:fail:{provider}"
+        open_key = f"ai:cb:v1:open:{provider}"
+        try:
+            failures = int(await redis_client.incr(fail_key))
+            await redis_client.expire(fail_key, max(cooldown * 2, 120))
+            if failures >= threshold:
+                await redis_client.setex(open_key, cooldown, "1")
+                await redis_client.delete(fail_key)
+                return True
+            return False
+        except (RedisError, OSError, TimeoutError, ValueError, TypeError) as exc:
+            _warn_redis_throttled("Redis circuit breaker write failed; using local state", exc)
+
+    prev_failures, open_until = _circuit_breakers.get(provider, (0, 0.0))
+    if open_until > 0.0 and open_until <= time.monotonic():
+        prev_failures = 0
+    failures = prev_failures + 1
+    if failures >= threshold:
+        _circuit_breakers[provider] = (0, time.monotonic() + cooldown)
+        return True
+    _circuit_breakers[provider] = (failures, 0.0)
+    return False
+
+
+async def coalesce_brief_generation(
+    cache_key: str,
+    factory: Callable[[], Awaitable[ImpactBriefResponse]],
+) -> tuple[ImpactBriefResponse, bool]:
+    if get_settings().AI_CACHE_TTL_SECONDS <= 0:
+        return await factory(), False
+
+    loop = asyncio.get_running_loop()
+    sf_key = (id(loop), cache_key)
+    existing = _singleflight_tasks.get(sf_key)
+    if existing is not None:
+        return await asyncio.shield(existing), True
+
+    fut: asyncio.Future[ImpactBriefResponse] = loop.create_future()
+    _singleflight_tasks[sf_key] = fut
+    try:
+        result = await factory()
+    except BaseException as exc:
+        if not fut.done():
+            fut.set_exception(exc)
+            fut.exception()
+        raise
+    finally:
+        if _singleflight_tasks.get(sf_key) is fut:
+            _singleflight_tasks.pop(sf_key, None)
+
+    if not fut.done():
+        fut.set_result(result)
+    return result, False

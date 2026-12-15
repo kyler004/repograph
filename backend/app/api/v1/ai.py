@@ -5,14 +5,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
 from app.core.deps import AuthPrincipal, require_user
-from app.schemas.ai import ImpactBriefRequest, ImpactBriefResponse
+from app.schemas.ai import AIStatusResponse, ImpactBriefRequest, ImpactBriefResponse
 from app.services.ai.guardrails import AIRateLimitExceededError, check_ai_rate_limit
 from app.services.impact_brief_service import (
     generate_impact_brief_from_context,
+    get_ai_status,
     load_impact_brief_context,
 )
 
 router = APIRouter(dependencies=[Depends(require_user)])
+
+
+@router.get("/status", response_model=AIStatusResponse)
+async def ai_status_endpoint() -> AIStatusResponse:
+    return await get_ai_status()
 
 
 @router.post("/impact-brief", response_model=ImpactBriefResponse)

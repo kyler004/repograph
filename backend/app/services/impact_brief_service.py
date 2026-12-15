@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -10,18 +12,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.repository import Repository
-from app.schemas.ai import BlastDirection, ImpactBriefResponse
+from app.schemas.ai import (
+    AIProviderStatus,
+    AIStatusResponse,
+    BlastDirection,
+    ImpactBriefResponse,
+    RiskLevel,
+)
 from app.services.ai.guardrails import (
     AIConcurrencyLimitError,
     acquire_llm_slot,
     build_brief_cache_key,
+    coalesce_brief_generation,
     get_cached_brief,
+    is_provider_circuit_open,
+    record_provider_failure,
+    record_provider_success,
     set_cached_brief,
 )
-from app.services.ai.heuristic import build_heuristic_brief, compute_subgraph_stats
+from app.services.ai.heuristic import (
+    build_heuristic_brief,
+    compute_risk_level,
+    compute_subgraph_stats,
+)
 from app.services.ai.prompt_builder import build_impact_brief_prompt
-from app.services.ai.prompts import get_impact_analyst_prompt
-from app.services.ai.providers import AIProviderError, build_provider_chain
+from app.services.ai.prompts import PROMPT_VERSION, get_impact_analyst_prompt
+from app.services.ai.providers import AIProviderError, TokenUsage, build_provider_chain
 from app.services.graph_service import get_blast_radius
 
 logger = logging.getLogger(__name__)
@@ -38,6 +54,45 @@ class ImpactBriefContext:
     subgraph: dict[str, Any]
     repo_fingerprint: list[tuple[str, str | None, str | None]]
     max_nodes: int = 250
+
+
+def _log_ai_brief_event(
+    *,
+    node_id: UUID,
+    direction: BlastDirection,
+    depth: int,
+    max_nodes: int,
+    response: ImpactBriefResponse,
+    subgraph: dict[str, Any],
+    rubric_risk_level: RiskLevel,
+    latency_ms: float,
+    cache_hit: bool,
+    coalesced: bool,
+    fallback_reason: str | None,
+    usage: TokenUsage | None = None,
+) -> None:
+    payload = {
+        "event": "ai_impact_brief",
+        "node_id": str(node_id),
+        "direction": direction,
+        "depth": depth,
+        "max_nodes": max_nodes,
+        "source_mode": response.source_mode,
+        "provider": response.provider,
+        "model": response.model,
+        "cache_hit": cache_hit,
+        "coalesced": coalesced,
+        "fallback_reason": fallback_reason,
+        "truncated": response.truncated,
+        "subgraph_nodes": len(subgraph["nodes"]),
+        "subgraph_edges": len(subgraph["edges"]),
+        "rubric_risk_level": rubric_risk_level,
+        "latency_ms": round(latency_ms, 2),
+        "prompt_tokens": usage.prompt_tokens if usage else None,
+        "completion_tokens": usage.completion_tokens if usage else None,
+        "total_tokens": usage.total_tokens if usage else None,
+    }
+    logger.info(json.dumps(payload, separators=(",", ":")))
 
 
 async def load_impact_brief_context(
@@ -97,15 +152,31 @@ async def generate_impact_brief_from_context(
     context: ImpactBriefContext,
     change_description: str | None = None,
 ) -> ImpactBriefResponse:
+    started_at = time.perf_counter()
     target = context.target
     subgraph = context.subgraph
     stats = compute_subgraph_stats(target, subgraph, context.direction)
+    rubric_risk_level = compute_risk_level(target, stats)
 
     settings = get_settings()
     _instructions, prompt_hash = get_impact_analyst_prompt()
     providers = build_provider_chain(settings)
     if not providers:
-        return build_heuristic_brief(target, subgraph, stats, change_description)
+        response = build_heuristic_brief(target, subgraph, stats, change_description)
+        _log_ai_brief_event(
+            node_id=context.node_id,
+            direction=context.direction,
+            depth=context.depth,
+            max_nodes=context.max_nodes,
+            response=response,
+            subgraph=subgraph,
+            rubric_risk_level=rubric_risk_level,
+            latency_ms=(time.perf_counter() - started_at) * 1000.0,
+            cache_hit=False,
+            coalesced=False,
+            fallback_reason="no_provider_configured",
+        )
+        return response
 
     cache_key = build_brief_cache_key(
         node_id=context.node_id,
@@ -119,6 +190,19 @@ async def generate_impact_brief_from_context(
     )
     cached = await get_cached_brief(cache_key)
     if cached is not None:
+        _log_ai_brief_event(
+            node_id=context.node_id,
+            direction=context.direction,
+            depth=context.depth,
+            max_nodes=context.max_nodes,
+            response=cached,
+            subgraph=subgraph,
+            rubric_risk_level=rubric_risk_level,
+            latency_ms=(time.perf_counter() - started_at) * 1000.0,
+            cache_hit=True,
+            coalesced=False,
+            fallback_reason=None,
+        )
         return cached
 
     system_prompt, user_message = build_impact_brief_prompt(
@@ -131,50 +215,144 @@ async def generate_impact_brief_from_context(
         change_description=change_description,
     )
 
-    try:
-        async with acquire_llm_slot(
-            wait_timeout=_LLM_SLOT_WAIT_TIMEOUT,
-            provider_count=len(providers),
-        ):
-            for provider in providers:
-                try:
-                    llm_output = await provider.generate(
-                        system_prompt,
-                        user_message,
-                        timeout=settings.AI_TIMEOUT_SECONDS,
-                    )
-                    response = ImpactBriefResponse(
-                        node_id=target["id"],
-                        qualified_name=target["qualified_name"],
-                        risk_level=llm_output.risk_level,
-                        source_mode="llm",
-                        provider=provider.name,
-                        model=provider.model,
-                        summary=llm_output.summary,
-                        impacted_repositories=stats.impacted_repositories,
-                        breaking_risks=llm_output.breaking_risks,
-                        migration_checklist_markdown=llm_output.migration_checklist_markdown,
-                        total_impacted_nodes=stats.total_impacted_nodes,
-                        cross_repo_edges=stats.cross_repo_edges,
-                        truncated=bool(subgraph["metrics"].get("truncated", False)),
-                    )
-                    await set_cached_brief(cache_key, response)
-                    return response
-                except AIProviderError as exc:
-                    logger.warning(
-                        "LLM impact brief generation failed (provider=%s, model=%s, status=%s): %s",
-                        exc.provider,
-                        exc.model,
-                        exc.status_code,
-                        exc.reason,
-                    )
-    except AIConcurrencyLimitError:
-        logger.warning(
-            "AI LLM concurrency cap reached (max=%s); falling back to heuristic brief",
-            settings.AI_MAX_CONCURRENT_REQUESTS,
-        )
+    usage_holder: list[TokenUsage] = []
+    fallback_reason_holder: list[str | None] = [None]
 
-    return build_heuristic_brief(target, subgraph, stats, change_description)
+    async def _execute_llm_or_fallback() -> ImpactBriefResponse:
+        skipped_circuit = False
+        attempted_provider = False
+        try:
+            async with acquire_llm_slot(
+                wait_timeout=_LLM_SLOT_WAIT_TIMEOUT,
+                provider_count=len(providers),
+            ):
+                for provider in providers:
+                    if await is_provider_circuit_open(provider.name):
+                        skipped_circuit = True
+                        logger.warning(
+                            "Skipping AI provider %s (%s): circuit breaker is open",
+                            provider.name,
+                            provider.model,
+                        )
+                        continue
+
+                    attempted_provider = True
+                    try:
+                        generate_meta = getattr(provider, "generate_with_metadata", None)
+                        if callable(generate_meta):
+                            gen_result = await generate_meta(
+                                system_prompt,
+                                user_message,
+                                timeout=settings.AI_TIMEOUT_SECONDS,
+                            )
+                            llm_output = gen_result.output
+                            usage_holder.append(gen_result.usage)
+                        else:
+                            llm_output = await provider.generate(
+                                system_prompt,
+                                user_message,
+                                timeout=settings.AI_TIMEOUT_SECONDS,
+                            )
+                        await record_provider_success(provider.name)
+                        response = ImpactBriefResponse(
+                            node_id=target["id"],
+                            qualified_name=target["qualified_name"],
+                            risk_level=llm_output.risk_level,
+                            source_mode="llm",
+                            provider=provider.name,
+                            model=provider.model,
+                            summary=llm_output.summary,
+                            impacted_repositories=stats.impacted_repositories,
+                            breaking_risks=llm_output.breaking_risks,
+                            migration_checklist_markdown=llm_output.migration_checklist_markdown,
+                            total_impacted_nodes=stats.total_impacted_nodes,
+                            cross_repo_edges=stats.cross_repo_edges,
+                            truncated=bool(subgraph["metrics"].get("truncated", False)),
+                        )
+                        await set_cached_brief(cache_key, response)
+                        return response
+                    except AIProviderError as exc:
+                        logger.warning(
+                            "LLM impact brief generation failed (provider=%s, model=%s, status=%s): %s",
+                            exc.provider,
+                            exc.model,
+                            exc.status_code,
+                            exc.reason,
+                        )
+                        if getattr(exc, "retryable", False) or exc.status_code in {401, 403}:
+                            opened = await record_provider_failure(provider.name)
+                            if opened:
+                                logger.warning(
+                                    "Opened AI circuit breaker for provider %s after consecutive failures",
+                                    provider.name,
+                                )
+        except AIConcurrencyLimitError:
+            logger.warning(
+                "AI LLM concurrency cap reached (max=%s); falling back to heuristic brief",
+                settings.AI_MAX_CONCURRENT_REQUESTS,
+            )
+            fallback_reason_holder[0] = "concurrency_limit"
+            return build_heuristic_brief(target, subgraph, stats, change_description)
+
+        if skipped_circuit and not attempted_provider:
+            fallback_reason_holder[0] = "circuit_open"
+        else:
+            fallback_reason_holder[0] = "provider_error"
+        return build_heuristic_brief(target, subgraph, stats, change_description)
+
+    response, coalesced = await coalesce_brief_generation(
+        cache_key,
+        _execute_llm_or_fallback,
+    )
+    fallback_reason = (
+        None
+        if response.source_mode == "llm"
+        else (
+            fallback_reason_holder[0]
+            or ("coalesced_fallback" if coalesced else "provider_error")
+        )
+    )
+    _log_ai_brief_event(
+        node_id=context.node_id,
+        direction=context.direction,
+        depth=context.depth,
+        max_nodes=context.max_nodes,
+        response=response,
+        subgraph=subgraph,
+        rubric_risk_level=rubric_risk_level,
+        latency_ms=(time.perf_counter() - started_at) * 1000.0,
+        cache_hit=False,
+        coalesced=coalesced,
+        fallback_reason=fallback_reason,
+        usage=usage_holder[0] if usage_holder else None,
+    )
+    return response
+
+
+async def get_ai_status() -> AIStatusResponse:
+    settings = get_settings()
+    providers = build_provider_chain(settings)
+    provider_statuses: list[AIProviderStatus] = []
+    for provider in providers:
+        if provider.name in ("gemini", "openai"):
+            provider_statuses.append(
+                AIProviderStatus(
+                    provider=provider.name,
+                    model=provider.model,
+                    circuit_open=await is_provider_circuit_open(provider.name),
+                )
+            )
+    return AIStatusResponse(
+        mode=settings.AI_PROVIDER,
+        effective_mode="llm" if provider_statuses else "heuristic",
+        configured_providers=provider_statuses,
+        fallback_mode="heuristic",
+        prompt_version=PROMPT_VERSION,
+        max_nodes_default=250,
+        rate_limit_per_minute=settings.AI_RATE_LIMIT_PER_MINUTE,
+        max_concurrent_requests=settings.AI_MAX_CONCURRENT_REQUESTS,
+        cache_ttl_seconds=settings.AI_CACHE_TTL_SECONDS,
+    )
 
 
 async def generate_impact_brief(
