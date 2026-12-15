@@ -253,6 +253,24 @@ export interface ImpactBriefResponse {
   truncated?: boolean;
 }
 
+export interface AIProviderStatus {
+  provider: 'gemini' | 'openai';
+  model: string;
+  circuit_open: boolean;
+}
+
+export interface AIStatusResponse {
+  mode: 'auto' | 'gemini' | 'openai' | 'heuristic';
+  effective_mode: 'llm' | 'heuristic';
+  configured_providers: AIProviderStatus[];
+  fallback_mode: 'heuristic';
+  prompt_version: string;
+  max_nodes_default: number;
+  rate_limit_per_minute: number;
+  max_concurrent_requests: number;
+  cache_ttl_seconds: number;
+}
+
 export type UserRole = 'admin' | 'viewer';
 
 export interface AuthUser {
