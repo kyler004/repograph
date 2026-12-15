@@ -23,20 +23,27 @@ _INLINE_TOKEN_PATTERNS = (
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
     re.compile(r"\brg_[0-9a-fA-F]{8}_[A-Za-z0-9_-]{10,}\b"),
     re.compile(r"\benc:v1:[A-Za-z0-9_=-]+\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
 )
 _QUOTED_SECRET_ASSIGN_RE = re.compile(
-    r"""(?i)((?:api[_-]?key|secret|token|password|passwd|auth[_-]?token)\s*=\s*["'])([^"']{4,})(["'])"""
+    r"""(?i)((?:api[_-]?key|apikey|client[_-]?secret|clientsecret|secret|auth[_-]?token|authtoken|access[_-]?token|accesstoken|token|password|passwd|private[_-]?key|privatekey)\s*[:=]\s*["'])([^"']{4,})(["'])"""
 )
 _DELIMITER_TAG_RE = re.compile(r"(?i)<(/?\s*untrusted_[a-z0-9_]*[^>]*)>")
+
+
+def sanitize_text_for_llm(text: str) -> str:
+    scrubbed = redact_secret_text(text)
+    for pattern in _INLINE_TOKEN_PATTERNS:
+        scrubbed = pattern.sub(_REDACTED, scrubbed)
+    return _QUOTED_SECRET_ASSIGN_RE.sub(rf"\1{_REDACTED}\3", scrubbed)
 
 
 def sanitize_signature_for_llm(signature: str | None) -> str | None:
     if signature is None:
         return None
-    scrubbed = redact_secret_text(signature)
-    for pattern in _INLINE_TOKEN_PATTERNS:
-        scrubbed = pattern.sub(_REDACTED, scrubbed)
-    scrubbed = _QUOTED_SECRET_ASSIGN_RE.sub(rf"\1{_REDACTED}\3", scrubbed)
+    scrubbed = sanitize_text_for_llm(signature)
     if len(scrubbed) > _MAX_SIGNATURE_CHARS:
         scrubbed = scrubbed[: _MAX_SIGNATURE_CHARS - 3] + "..."
     return scrubbed
@@ -187,7 +194,9 @@ def build_impact_brief_prompt(
     safe_graph_json = escape_delimiter_text(json.dumps(context_payload, ensure_ascii=False))
     cleaned_change = (change_description or "").strip()
     safe_change = (
-        escape_delimiter_text(cleaned_change) if cleaned_change else "(none provided)"
+        escape_delimiter_text(sanitize_text_for_llm(cleaned_change))
+        if cleaned_change
+        else "(none provided)"
     )
 
     user_message = (

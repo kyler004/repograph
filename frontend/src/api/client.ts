@@ -1,4 +1,5 @@
 import type {
+  AIStatusResponse,
   ApiKeyCreatedResponse,
   ApiKeyCreatePayload,
   ApiKeyItem,
@@ -22,6 +23,18 @@ import type {
 } from '../types/api';
 
 const BASE = '/api/v1';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly retryAfter?: number;
+
+  constructor(message: string, status: number, retryAfter?: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
 
 let accessToken: string | null = null;
 let refreshInFlight: Promise<AuthTokenResponse | null> | null = null;
@@ -172,7 +185,10 @@ async function request<T>(path: string, init?: RequestInit, allowRetry = true): 
   }
 
   if (!resp.ok) {
-    throw new Error(await parseErrorDetail(resp));
+    const rawRetryAfter = resp.headers.get('retry-after');
+    const parsedRetry = rawRetryAfter ? Number.parseInt(rawRetryAfter.trim(), 10) : Number.NaN;
+    const retryAfter = Number.isInteger(parsedRetry) && parsedRetry > 0 ? parsedRetry : undefined;
+    throw new ApiError(await parseErrorDetail(resp), resp.status, retryAfter);
   }
 
   if (resp.status === 204) {
@@ -371,6 +387,8 @@ export const apiClient = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<BridgesResponse>(`/diagnostics/bridges${suffix}`, { signal: opts?.signal });
   },
+
+  getAIStatus: (signal?: AbortSignal) => request<AIStatusResponse>('/ai/status', { signal }),
 
   generateImpactBrief: (params: {
     nodeId: string;

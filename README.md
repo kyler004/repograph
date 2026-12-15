@@ -106,11 +106,12 @@ RepoGraph enforces authentication across all workspace and graph endpoints using
 
 ### AI Impact Brief Configuration
 
-RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini/OpenAI or a deterministic graph-rubric fallback. Phase 1 & Phase 2 hardening enforce:
+RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini/OpenAI or a deterministic graph-rubric fallback. Phase 1–3 hardening enforce:
 - **Credential & URL Safety:** Gemini credentials are sent strictly via the `x-goog-api-key` header (never query strings), model names are regex-validated against path/query injection, and provider errors/logs automatically scrub API keys, headers, and query parameters.
-- **Structured Outputs & Atomic Fallback:** Gemini (`responseSchema`) and OpenAI (`json_schema`, `strict: true`) outputs are validated against strict Pydantic schemas inside the fallback boundary so malformed responses degrade atomically to `source_mode: "heuristic"` without partial field mixing or HTTP 500s.
-- **Pool Isolation, Rate Limiting & Caching:** Database sessions are closed before external AI/Redis calls, per-user requests are rate-limited via atomic Redis Lua windows (`429` + `Retry-After`), concurrent LLM calls are bounded across replicas via distributed Redis ZSET leases (`AI_MAX_CONCURRENT_REQUESTS`), and LLM responses are cached under `ai:brief:v2:` keyed by repository commit/status fingerprint and request parameters.
-- **Bundled Prompt & Hardened Graph Context:** The Impact Analyst system prompt is bundled inside `backend/app/services/ai/prompts.py` (removing runtime `.antigravity` mount and `pyyaml` dependencies). LLM prompts include traversal direction/depth, target symbol location, induced dependency edges, and cross-repo contracts (`max_nodes=250` canvas parity), with inline signature secret scrubbing, escaped `<untrusted_*>` delimiters, and `provider`/`model`/`truncated` response attribution.
+- **Structured Outputs & Atomic Fallback:** Gemini (`responseSchema`) and OpenAI (`json_schema`, `strict: true`) outputs share canonical schema validation against strict Pydantic models inside the fallback boundary so malformed responses or Gemini thinking parts never break parsing or degrade into HTTP 500s.
+- **Pool Isolation, Rate Limiting & Caching:** Database sessions are closed before external AI/Redis calls, AI shares the core Redis pool and Lua rate-limit engine (`429` + `Retry-After`), concurrent LLM calls are bounded across replicas via distributed Redis ZSET leases (`AI_MAX_CONCURRENT_REQUESTS`), identical concurrent briefs coalesce via singleflight deduplication, and LLM responses are cached under `ai:brief:v2:` keyed by repository commit/status fingerprint and request parameters.
+- **Bundled Prompt & Hardened Graph Context:** The Impact Analyst system prompt is bundled inside `backend/app/services/ai/prompts.py` (removing runtime `.antigravity` mount and `pyyaml` dependencies). LLM prompts include traversal direction/depth, target symbol location, induced dependency edges, and cross-repo contracts (`max_nodes=250` canvas parity), with inline signature and `change_description` secret scrubbing, escaped `<untrusted_*>` delimiters, and `provider`/`model`/`truncated` response attribution.
+- **Circuit Breakers, Telemetry & Status API:** Upstream provider outages trip Redis-backed circuit breakers (`AI_CIRCUIT_BREAKER_THRESHOLD` / `AI_CIRCUIT_BREAKER_COOLDOWN_SECONDS`) with automatic failover, structured JSON telemetry logs latency and token usage (`ai_impact_brief`), and `GET /api/v1/ai/status` exposes active provider/circuit status safely without secrets.
 
 | Variable | Default | Notes |
 | :--- | :--- | :--- |
@@ -123,6 +124,8 @@ RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini
 | `AI_RATE_LIMIT_PER_MINUTE` | `20` | Per-user rolling 60-second request cap (`1..1000`) |
 | `AI_MAX_CONCURRENT_REQUESTS` | `10` | Distributed concurrent in-flight LLM request cap (`1..100`) |
 | `AI_CACHE_TTL_SECONDS` | `900` | Commit-aware LLM response cache TTL in seconds (`0` disables caching) |
+| `AI_CIRCUIT_BREAKER_THRESHOLD` | `5` | Consecutive upstream provider errors before tripping circuit breaker (`0` disables) |
+| `AI_CIRCUIT_BREAKER_COOLDOWN_SECONDS` | `60` | Cooldown window before retrying a tripped AI provider (`5..3600` seconds) |
 
 ---
 
@@ -154,6 +157,7 @@ RepoGraph generates PR impact briefs (`POST /api/v1/ai/impact-brief`) via Gemini
 | `GET` | `/api/v1/graph/shortest-path` | Authenticated | Server-side bounded BFS (`get_shortest_path_bfs`) between symbols |
 | `GET` | `/api/v1/graph/overview` | Authenticated | Multi-repo architecture overview subgraph |
 | `GET` | `/api/v1/diagnostics/*` | Authenticated | Paginated (`limit`/`offset`) & cached orphans, `JOIN`/Tarjan cycles, and cross-repo bridges |
+| `GET` | `/api/v1/ai/status` | Authenticated | Active AI provider mode, models, circuit state, and configured limits |
 | `POST` | `/api/v1/ai/impact-brief` | Authenticated | Breaking-change severity & PR migration checklist |
 | `POST` | `/api/v1/webhooks/github` | HMAC-SHA256 | GitHub `push` & merged `pull_request` sync with `queued` coalescing |
 | `POST` | `/api/v1/webhooks/gitlab` | `X-Gitlab-Token` | GitLab `Push Hook` & merged `Merge Request Hook` sync with `queued` coalescing |

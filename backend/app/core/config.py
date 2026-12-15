@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     AI_MAX_CONCURRENT_REQUESTS: int = Field(default=10, ge=1, le=100)
     AI_RATE_LIMIT_PER_MINUTE: int = Field(default=20, ge=1, le=1000)
     AI_CACHE_TTL_SECONDS: int = Field(default=900, ge=0, le=86400)
+    AI_CIRCUIT_BREAKER_THRESHOLD: int = Field(default=5, ge=0, le=50)
+    AI_CIRCUIT_BREAKER_COOLDOWN_SECONDS: int = Field(default=60, ge=5, le=3600)
 
     JWT_SECRET_KEY: str = _DEFAULT_DEV_JWT_SECRET
     SECRET_ENCRYPTION_KEY: str = ""

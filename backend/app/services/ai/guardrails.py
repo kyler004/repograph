@@ -4,47 +4,37 @@ import asyncio
 import hashlib
 import json
 import logging
-import math
 import secrets
 import time
-from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError
-from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.core.config import Settings, get_settings
+from app.core.rate_limit import (
+    RateLimitExceededError,
+    check_key_rate_limit,
+    reset_rate_limiter_state,
+)
+from app.core.redis_client import get_shared_redis_client
 from app.schemas.ai import BlastDirection, ImpactBriefResponse
 
 logger = logging.getLogger(__name__)
 
 _RATE_LIMIT_WINDOW_SECONDS = 60
-_MAX_MEMORY_RATE_KEYS = 10_000
 _MAX_MEMORY_CACHE_ENTRIES = 512
 
-_RATE_LIMIT_LUA = """
-local current = redis.call("INCR", KEYS[1])
-if current == 1 then
-    redis.call("EXPIRE", KEYS[1], ARGV[1])
-end
-local ttl = redis.call("TTL", KEYS[1])
-if ttl < 1 then
-    ttl = tonumber(ARGV[1])
-end
-return {current, ttl}
-"""
+_ai_redis_override: Any | None = None
+_ai_redis_override_set: bool = False
 
-_shared_redis_client: Any | None = None
-_shared_redis_loop_id: int | None = None
-_shared_redis_injected: bool = False
-
-_memory_rate_windows: dict[str, deque[float]] = {}
 _memory_brief_cache: dict[str, tuple[float, str]] = {}
 _semaphores: dict[tuple[int, int], asyncio.Semaphore] = {}
+_circuit_breakers: dict[str, tuple[int, float]] = {}
+_singleflight_tasks: dict[tuple[int, str], asyncio.Future[ImpactBriefResponse]] = {}
 _last_redis_warn_at: float = 0.0
 
 
@@ -66,52 +56,23 @@ def _warn_redis_throttled(message: str, exc: Exception) -> None:
         logger.warning("%s: %s", message, exc)
 
 
-def _use_redis(settings: Settings) -> bool:
-    if _shared_redis_injected:
-        return _shared_redis_client is not None
-    return not settings.CELERY_TASK_ALWAYS_EAGER
-
-
 def set_ai_redis_client(client: Any | None) -> None:
-    global _shared_redis_client, _shared_redis_loop_id, _shared_redis_injected
-    _shared_redis_client = client
-    _shared_redis_loop_id = None
-    _shared_redis_injected = client is not None
+    global _ai_redis_override, _ai_redis_override_set
+    _ai_redis_override = client
+    _ai_redis_override_set = client is not None
 
 
 def get_ai_redis_client(settings: Settings | None = None) -> Any | None:
-    global _shared_redis_client, _shared_redis_loop_id, _shared_redis_injected
-    cfg = settings or get_settings()
-    if not _use_redis(cfg):
-        return None
-    if _shared_redis_injected:
-        return _shared_redis_client
-
-    try:
-        loop_id: int | None = id(asyncio.get_running_loop())
-    except RuntimeError:
-        loop_id = None
-
-    if _shared_redis_client is None or (
-        _shared_redis_loop_id is not None and _shared_redis_loop_id != loop_id
-    ):
-        _shared_redis_client = Redis.from_url(
-            cfg.REDIS_URL,
-            socket_connect_timeout=1.0,
-            socket_timeout=1.0,
-            decode_responses=True,
-        )
-        _shared_redis_loop_id = loop_id
-        _shared_redis_injected = False
-    return _shared_redis_client
+    if _ai_redis_override_set:
+        return _ai_redis_override
+    return get_shared_redis_client(settings)
 
 
 async def close_ai_redis_client() -> None:
-    global _shared_redis_client, _shared_redis_loop_id, _shared_redis_injected
-    client = _shared_redis_client
-    _shared_redis_client = None
-    _shared_redis_loop_id = None
-    _shared_redis_injected = False
+    global _ai_redis_override, _ai_redis_override_set
+    client = _ai_redis_override
+    _ai_redis_override = None
+    _ai_redis_override_set = False
     if client is not None:
         aclose = getattr(client, "aclose", None)
         if callable(aclose):
@@ -125,35 +86,15 @@ async def close_ai_redis_client() -> None:
 
 
 def reset_ai_guardrails_state() -> None:
-    global _shared_redis_client, _shared_redis_loop_id, _shared_redis_injected, _last_redis_warn_at
-    _memory_rate_windows.clear()
+    global _ai_redis_override, _ai_redis_override_set, _last_redis_warn_at
     _memory_brief_cache.clear()
     _semaphores.clear()
-    _shared_redis_client = None
-    _shared_redis_loop_id = None
-    _shared_redis_injected = False
+    _circuit_breakers.clear()
+    _singleflight_tasks.clear()
+    _ai_redis_override = None
+    _ai_redis_override_set = False
     _last_redis_warn_at = 0.0
-
-
-def _check_memory_rate_limit(key: str, limit: int) -> None:
-    now = time.monotonic()
-    cutoff = now - _RATE_LIMIT_WINDOW_SECONDS
-    bucket = _memory_rate_windows.get(key)
-    if bucket is None:
-        if len(_memory_rate_windows) >= _MAX_MEMORY_RATE_KEYS:
-            oldest_key = next(iter(_memory_rate_windows))
-            _memory_rate_windows.pop(oldest_key, None)
-        bucket = deque()
-        _memory_rate_windows[key] = bucket
-
-    while bucket and bucket[0] <= cutoff:
-        bucket.popleft()
-
-    if len(bucket) >= limit:
-        retry_after = max(1, math.ceil(_RATE_LIMIT_WINDOW_SECONDS - (now - bucket[0])))
-        raise AIRateLimitExceededError(retry_after=retry_after)
-
-    bucket.append(now)
+    reset_rate_limiter_state()
 
 
 async def check_ai_rate_limit(user_id: UUID | str) -> None:
@@ -161,29 +102,16 @@ async def check_ai_rate_limit(user_id: UUID | str) -> None:
     limit = settings.AI_RATE_LIMIT_PER_MINUTE
     key = f"ai:ratelimit:v1:{user_id}"
 
-    redis_client = get_ai_redis_client(settings)
-    if redis_client is not None:
-        try:
-            result = await redis_client.eval(
-                _RATE_LIMIT_LUA,
-                1,
-                key,
-                _RATE_LIMIT_WINDOW_SECONDS,
-            )
-            current = int(result[0])
-            ttl = int(result[1])
-            if current > limit:
-                raise AIRateLimitExceededError(retry_after=max(1, ttl))
-            return
-        except AIRateLimitExceededError:
-            raise
-        except (RedisError, OSError, TimeoutError, ValueError, TypeError, IndexError) as exc:
-            _warn_redis_throttled(
-                "Redis AI rate limiter unavailable; using in-memory fallback",
-                exc,
-            )
-
-    _check_memory_rate_limit(key, limit)
+    try:
+        await check_key_rate_limit(
+            key,
+            limit,
+            window_seconds=_RATE_LIMIT_WINDOW_SECONDS,
+            redis_client=get_ai_redis_client(settings),
+            use_shared_redis=False,
+        )
+    except RateLimitExceededError as exc:
+        raise AIRateLimitExceededError(retry_after=exc.retry_after) from exc
 
 
 _LLM_SLOT_ACQUIRE_LUA = """
@@ -199,14 +127,18 @@ return 0
 
 
 @asynccontextmanager
-async def acquire_llm_slot(wait_timeout: float = 2.0) -> AsyncIterator[None]:
+async def acquire_llm_slot(
+    wait_timeout: float = 2.0,
+    *,
+    provider_count: int = 1,
+) -> AsyncIterator[None]:
     settings = get_settings()
     limit = settings.AI_MAX_CONCURRENT_REQUESTS
     redis_client = get_ai_redis_client(settings)
 
     if redis_client is not None and callable(getattr(redis_client, "zrem", None)):
         slot_key = "ai:llm:slots:v1"
-        lease_seconds = max(10, int(settings.AI_TIMEOUT_SECONDS) + 15)
+        lease_seconds = max(15, int(settings.AI_TIMEOUT_SECONDS * max(1, provider_count)) + 15)
         ttl_seconds = lease_seconds + 5
         token = secrets.token_hex(16)
         deadline = time.monotonic() + wait_timeout
@@ -365,3 +297,111 @@ async def set_cached_brief(cache_key: str, brief: ImpactBriefResponse) -> None:
             oldest_key = next(iter(_memory_brief_cache))
             _memory_brief_cache.pop(oldest_key, None)
     _memory_brief_cache[cache_key] = (now + ttl, payload)
+
+
+def _supports_circuit_redis(redis_client: Any | None) -> bool:
+    return redis_client is not None and all(
+        callable(getattr(redis_client, attr, None))
+        for attr in ("get", "incr", "expire", "setex", "delete")
+    )
+
+
+async def is_provider_circuit_open(provider: str) -> bool:
+    settings = get_settings()
+    if settings.AI_CIRCUIT_BREAKER_THRESHOLD <= 0:
+        return False
+
+    redis_client = get_ai_redis_client(settings)
+    if _supports_circuit_redis(redis_client):
+        try:
+            val = await redis_client.get(f"ai:cb:v1:open:{provider}")
+            return bool(val)
+        except (RedisError, OSError, TimeoutError) as exc:
+            _warn_redis_throttled("Redis circuit breaker read failed; using local state", exc)
+
+    state = _circuit_breakers.get(provider)
+    if state is None:
+        return False
+    _failures, open_until = state
+    if open_until > time.monotonic():
+        return True
+    if open_until > 0.0:
+        _circuit_breakers.pop(provider, None)
+    return False
+
+
+async def record_provider_success(provider: str) -> None:
+    _circuit_breakers.pop(provider, None)
+    redis_client = get_ai_redis_client()
+    if _supports_circuit_redis(redis_client):
+        try:
+            await redis_client.delete(
+                f"ai:cb:v1:fail:{provider}",
+                f"ai:cb:v1:open:{provider}",
+            )
+        except (RedisError, OSError, TimeoutError) as exc:
+            _warn_redis_throttled("Redis circuit breaker reset failed; continuing", exc)
+
+
+async def record_provider_failure(provider: str) -> bool:
+    settings = get_settings()
+    threshold = settings.AI_CIRCUIT_BREAKER_THRESHOLD
+    if threshold <= 0:
+        return False
+    cooldown = settings.AI_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+
+    redis_client = get_ai_redis_client(settings)
+    if _supports_circuit_redis(redis_client):
+        fail_key = f"ai:cb:v1:fail:{provider}"
+        open_key = f"ai:cb:v1:open:{provider}"
+        try:
+            failures = int(await redis_client.incr(fail_key))
+            await redis_client.expire(fail_key, max(cooldown * 2, 120))
+            if failures >= threshold:
+                await redis_client.setex(open_key, cooldown, "1")
+                await redis_client.delete(fail_key)
+                return True
+            return False
+        except (RedisError, OSError, TimeoutError, ValueError, TypeError) as exc:
+            _warn_redis_throttled("Redis circuit breaker write failed; using local state", exc)
+
+    prev_failures, open_until = _circuit_breakers.get(provider, (0, 0.0))
+    if open_until > 0.0 and open_until <= time.monotonic():
+        prev_failures = 0
+    failures = prev_failures + 1
+    if failures >= threshold:
+        _circuit_breakers[provider] = (0, time.monotonic() + cooldown)
+        return True
+    _circuit_breakers[provider] = (failures, 0.0)
+    return False
+
+
+async def coalesce_brief_generation(
+    cache_key: str,
+    factory: Callable[[], Awaitable[ImpactBriefResponse]],
+) -> tuple[ImpactBriefResponse, bool]:
+    if get_settings().AI_CACHE_TTL_SECONDS <= 0:
+        return await factory(), False
+
+    loop = asyncio.get_running_loop()
+    sf_key = (id(loop), cache_key)
+    existing = _singleflight_tasks.get(sf_key)
+    if existing is not None:
+        return await asyncio.shield(existing), True
+
+    fut: asyncio.Future[ImpactBriefResponse] = loop.create_future()
+    _singleflight_tasks[sf_key] = fut
+    try:
+        result = await factory()
+    except BaseException as exc:
+        if not fut.done():
+            fut.set_exception(exc)
+            fut.exception()
+        raise
+    finally:
+        if _singleflight_tasks.get(sf_key) is fut:
+            _singleflight_tasks.pop(sf_key, None)
+
+    if not fut.done():
+        fut.set_result(result)
+    return result, False
