@@ -3,14 +3,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any, Protocol
+import time
+from dataclasses import dataclass
+from typing import Any, Protocol, get_args
 
 import httpx
 from pydantic import ValidationError
 
 from app.core.config import Settings, validate_ai_model_name
 from app.core.crypto import redact_secret_text
-from app.schemas.ai import LLMImpactBriefOutput, ProviderName
+from app.schemas.ai import LLMImpactBriefOutput, ProviderName, RiskLevel
 from app.services.ai.prompts import DEFAULT_GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
@@ -18,6 +20,117 @@ logger = logging.getLogger(__name__)
 _shared_http_client: httpx.AsyncClient | None = None
 _shared_http_client_loop_id: int | None = None
 _shared_http_client_injected: bool = False
+
+_RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_RISK_LEVEL_VALUES: list[str] = list(get_args(RiskLevel))
+
+
+@dataclass(frozen=True)
+class TokenUsage:
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+@dataclass(frozen=True)
+class ProviderGenerationResult:
+    output: LLMImpactBriefOutput
+    usage: TokenUsage
+    latency_ms: float
+
+
+def _build_gemini_response_schema() -> dict[str, Any]:
+    return {
+        "type": "OBJECT",
+        "properties": {
+            "risk_level": {
+                "type": "STRING",
+                "enum": list(_RISK_LEVEL_VALUES),
+            },
+            "summary": {"type": "STRING"},
+            "breaking_risks": {
+                "type": "ARRAY",
+                "items": {"type": "STRING"},
+            },
+            "migration_checklist_markdown": {"type": "STRING"},
+        },
+        "required": [
+            "risk_level",
+            "summary",
+            "breaking_risks",
+            "migration_checklist_markdown",
+        ],
+    }
+
+
+def _build_openai_response_format() -> dict[str, Any]:
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "impact_brief",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "risk_level": {
+                        "type": "string",
+                        "enum": list(_RISK_LEVEL_VALUES),
+                    },
+                    "summary": {"type": "string"},
+                    "breaking_risks": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                    "migration_checklist_markdown": {"type": "string"},
+                },
+                "required": [
+                    "risk_level",
+                    "summary",
+                    "breaking_risks",
+                    "migration_checklist_markdown",
+                ],
+            },
+        },
+    }
+
+
+def _safe_int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _serialize_user_payload(user_payload: str | dict[str, Any]) -> str:
+    return user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
+
+
+def _wrap_provider_exception(
+    provider: str,
+    model: str,
+    api_key: str,
+    exc: Exception,
+) -> AIProviderError:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return AIProviderError(
+            provider,
+            model,
+            redact_secret_text(str(exc), [api_key]),
+            status_code=code,
+            retryable=code in _RETRYABLE_STATUS_CODES,
+        )
+    if isinstance(exc, httpx.HTTPError):
+        return AIProviderError(
+            provider,
+            model,
+            redact_secret_text(str(exc), [api_key]),
+            retryable=True,
+        )
+    return AIProviderError(
+        provider,
+        model,
+        redact_secret_text(str(exc), [api_key]),
+        retryable=False,
+    )
 
 
 class AIProviderError(Exception):
@@ -28,11 +141,13 @@ class AIProviderError(Exception):
         reason: str,
         *,
         status_code: int | None = None,
+        retryable: bool = False,
     ) -> None:
         self.provider = provider
         self.model = model
         self.reason = reason
         self.status_code = status_code
+        self.retryable = retryable
         super().__init__(f"{provider} ({model}) failed: {reason}")
 
 
@@ -90,27 +205,7 @@ class LLMProvider(Protocol):
 
 
 class GeminiProvider:
-    _RESPONSE_SCHEMA: dict[str, Any] = {
-        "type": "OBJECT",
-        "properties": {
-            "risk_level": {
-                "type": "STRING",
-                "enum": ["Low", "Medium", "High", "Critical"],
-            },
-            "summary": {"type": "STRING"},
-            "breaking_risks": {
-                "type": "ARRAY",
-                "items": {"type": "STRING"},
-            },
-            "migration_checklist_markdown": {"type": "STRING"},
-        },
-        "required": [
-            "risk_level",
-            "summary",
-            "breaking_risks",
-            "migration_checklist_markdown",
-        ],
-    }
+    _RESPONSE_SCHEMA: dict[str, Any] = _build_gemini_response_schema()
 
     def __init__(
         self,
@@ -123,16 +218,17 @@ class GeminiProvider:
         self.model = validate_ai_model_name(model, field_name="Gemini model")
         self._client = client
 
-    async def generate(
+    async def generate_with_metadata(
         self,
         system_prompt: str,
         user_payload: str | dict[str, Any],
         *,
         timeout: float,
-    ) -> LLMImpactBriefOutput:
+    ) -> ProviderGenerationResult:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         client = self._client or get_ai_http_client()
-        user_text = user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
+        user_text = _serialize_user_payload(user_payload)
+        t0 = time.perf_counter()
 
         try:
             resp = await client.post(
@@ -186,7 +282,9 @@ class GeminiProvider:
             text_chunks = [
                 part.get("text", "")
                 for part in parts
-                if isinstance(part, dict) and isinstance(part.get("text"), str)
+                if isinstance(part, dict)
+                and part.get("thought") is not True
+                and isinstance(part.get("text"), str)
             ]
             text_out = "".join(text_chunks).strip()
             if not text_out:
@@ -196,60 +294,41 @@ class GeminiProvider:
                     f"Empty text response (finishReason={finish_reason})",
                 )
 
-            return LLMImpactBriefOutput.model_validate_json(text_out)
+            output = LLMImpactBriefOutput.model_validate_json(text_out)
+            usage_raw = body.get("usageMetadata")
+            usage = (
+                TokenUsage(
+                    prompt_tokens=_safe_int(usage_raw.get("promptTokenCount")),
+                    completion_tokens=_safe_int(usage_raw.get("candidatesTokenCount")),
+                    total_tokens=_safe_int(usage_raw.get("totalTokenCount")),
+                )
+                if isinstance(usage_raw, dict)
+                else TokenUsage()
+            )
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return ProviderGenerationResult(output=output, usage=usage, latency_ms=latency_ms)
         except AIProviderError:
             raise
-        except httpx.HTTPStatusError as exc:
-            raise AIProviderError(
-                "gemini",
-                self.model,
-                redact_secret_text(str(exc), [self._api_key]),
-                status_code=exc.response.status_code,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise AIProviderError(
-                "gemini",
-                self.model,
-                redact_secret_text(str(exc), [self._api_key]),
-            ) from exc
-        except (ValueError, KeyError, TypeError, ValidationError) as exc:
-            raise AIProviderError(
-                "gemini",
-                self.model,
-                redact_secret_text(str(exc), [self._api_key]),
-            ) from exc
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, ValidationError) as exc:
+            raise _wrap_provider_exception("gemini", self.model, self._api_key, exc) from exc
+
+    async def generate(
+        self,
+        system_prompt: str,
+        user_payload: str | dict[str, Any],
+        *,
+        timeout: float,
+    ) -> LLMImpactBriefOutput:
+        result = await self.generate_with_metadata(
+            system_prompt,
+            user_payload,
+            timeout=timeout,
+        )
+        return result.output
 
 
 class OpenAIProvider:
-    _RESPONSE_FORMAT: dict[str, Any] = {
-        "type": "json_schema",
-        "json_schema": {
-            "name": "impact_brief",
-            "strict": True,
-            "schema": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {
-                    "risk_level": {
-                        "type": "string",
-                        "enum": ["Low", "Medium", "High", "Critical"],
-                    },
-                    "summary": {"type": "string"},
-                    "breaking_risks": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                    },
-                    "migration_checklist_markdown": {"type": "string"},
-                },
-                "required": [
-                    "risk_level",
-                    "summary",
-                    "breaking_risks",
-                    "migration_checklist_markdown",
-                ],
-            },
-        },
-    }
+    _RESPONSE_FORMAT: dict[str, Any] = _build_openai_response_format()
 
     def __init__(
         self,
@@ -262,15 +341,17 @@ class OpenAIProvider:
         self.model = validate_ai_model_name(model, field_name="OpenAI model")
         self._client = client
 
-    async def generate(
+    async def generate_with_metadata(
         self,
         system_prompt: str,
         user_payload: str | dict[str, Any],
         *,
         timeout: float,
-    ) -> LLMImpactBriefOutput:
+    ) -> ProviderGenerationResult:
         client = self._client or get_ai_http_client()
-        user_text = user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
+        user_text = _serialize_user_payload(user_payload)
+        t0 = time.perf_counter()
+
         try:
             resp = await client.post(
                 "https://api.openai.com/v1/chat/completions",
@@ -300,6 +381,7 @@ class OpenAIProvider:
             first = choices[0]
             if not isinstance(first, dict):
                 raise AIProviderError("openai", self.model, "Invalid choice payload")
+            finish_reason = first.get("finish_reason")
             message = first.get("message")
             if not isinstance(message, dict):
                 raise AIProviderError("openai", self.model, "Missing message in response")
@@ -310,34 +392,49 @@ class OpenAIProvider:
 
             content = message.get("content")
             if not isinstance(content, str) or not content.strip():
+                if finish_reason == "content_filter":
+                    raise AIProviderError(
+                        "openai",
+                        self.model,
+                        "Response blocked by content_filter",
+                    )
                 raise AIProviderError(
                     "openai",
                     self.model,
-                    f"Empty message content (finish_reason={first.get('finish_reason')})",
+                    f"Empty message content (finish_reason={finish_reason})",
                 )
 
-            return LLMImpactBriefOutput.model_validate_json(content)
+            output = LLMImpactBriefOutput.model_validate_json(content)
+            usage_raw = body.get("usage")
+            usage = (
+                TokenUsage(
+                    prompt_tokens=_safe_int(usage_raw.get("prompt_tokens")),
+                    completion_tokens=_safe_int(usage_raw.get("completion_tokens")),
+                    total_tokens=_safe_int(usage_raw.get("total_tokens")),
+                )
+                if isinstance(usage_raw, dict)
+                else TokenUsage()
+            )
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return ProviderGenerationResult(output=output, usage=usage, latency_ms=latency_ms)
         except AIProviderError:
             raise
-        except httpx.HTTPStatusError as exc:
-            raise AIProviderError(
-                "openai",
-                self.model,
-                redact_secret_text(str(exc), [self._api_key]),
-                status_code=exc.response.status_code,
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise AIProviderError(
-                "openai",
-                self.model,
-                redact_secret_text(str(exc), [self._api_key]),
-            ) from exc
-        except (ValueError, KeyError, TypeError, ValidationError) as exc:
-            raise AIProviderError(
-                "openai",
-                self.model,
-                redact_secret_text(str(exc), [self._api_key]),
-            ) from exc
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, ValidationError) as exc:
+            raise _wrap_provider_exception("openai", self.model, self._api_key, exc) from exc
+
+    async def generate(
+        self,
+        system_prompt: str,
+        user_payload: str | dict[str, Any],
+        *,
+        timeout: float,
+    ) -> LLMImpactBriefOutput:
+        result = await self.generate_with_metadata(
+            system_prompt,
+            user_payload,
+            timeout=timeout,
+        )
+        return result.output
 
 
 def build_provider_chain(
