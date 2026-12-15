@@ -104,7 +104,7 @@ def compute_subgraph_stats(
 
 
 def compute_risk_level(target: dict[str, Any], stats: SubgraphStats) -> RiskLevel:
-    """Score blast-radius risk according to .antigravity/subagents/impact-analyst.md."""
+    """Score blast-radius risk according to app.services.ai.prompts."""
     del target  # Rubric depends on cross-repo/subgraph metrics derived in SubgraphStats
     has_external = len(stats.external_repos) >= 1
 

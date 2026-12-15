@@ -132,7 +132,10 @@ async def generate_impact_brief_from_context(
     )
 
     try:
-        async with acquire_llm_slot(wait_timeout=_LLM_SLOT_WAIT_TIMEOUT):
+        async with acquire_llm_slot(
+            wait_timeout=_LLM_SLOT_WAIT_TIMEOUT,
+            provider_count=len(providers),
+        ):
             for provider in providers:
                 try:
                     llm_output = await provider.generate(

@@ -5,6 +5,7 @@ import math
 import time
 from collections import deque
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 from redis.exceptions import RedisError
@@ -75,20 +76,23 @@ def _check_memory_limit(key: str, limit: int, window_seconds: int) -> None:
     bucket.append(now)
 
 
-async def check_rate_limit(
-    scope: str,
-    subject: str,
+async def check_key_rate_limit(
+    key: str,
     limit: int,
     *,
     window_seconds: int = _WINDOW_SECONDS,
+    redis_client: Any | None = None,
+    use_shared_redis: bool = True,
 ) -> None:
-    settings = get_settings()
-    key = f"rl:v1:{scope}:{subject}"
-    redis_client = get_shared_redis_client(settings)
+    client = (
+        redis_client
+        if redis_client is not None
+        else (get_shared_redis_client(get_settings()) if use_shared_redis else None)
+    )
 
-    if redis_client is not None:
+    if client is not None:
         try:
-            result = await redis_client.eval(_RATE_LIMIT_LUA, 1, key, window_seconds)
+            result = await client.eval(_RATE_LIMIT_LUA, 1, key, window_seconds)
             current = int(result[0])
             ttl = int(result[1])
             if current > limit:
@@ -100,6 +104,20 @@ async def check_rate_limit(
             _warn_throttled("Redis rate limiter unavailable; using in-memory fallback", exc)
 
     _check_memory_limit(key, limit, window_seconds)
+
+
+async def check_rate_limit(
+    scope: str,
+    subject: str,
+    limit: int,
+    *,
+    window_seconds: int = _WINDOW_SECONDS,
+) -> None:
+    await check_key_rate_limit(
+        f"rl:v1:{scope}:{subject}",
+        limit,
+        window_seconds=window_seconds,
+    )
 
 
 def _extract_client_ip(request: Request) -> str:
