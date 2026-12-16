@@ -25,6 +25,7 @@ from app.services.ai.heuristic import (
     compute_subgraph_stats,
 )
 from app.services.ai.prompt_builder import (
+    PROMPT_MAX_CONTEXT_CHARS,
     build_impact_brief_prompt,
     escape_delimiter_text,
     sanitize_signature_for_llm,
@@ -58,6 +59,7 @@ __all__ = [
     "IMPACT_ANALYST_SYSTEM_PROMPT",
     "LLMProvider",
     "OpenAIProvider",
+    "PROMPT_MAX_CONTEXT_CHARS",
     "PROMPT_VERSION",
     "ProviderGenerationResult",
     "SubgraphStats",

@@ -40,6 +40,9 @@ class ImpactBriefResponse(BaseModel):
     truncated: bool = False
 
 
+_MAX_BREAKING_RISK_CHARS = 2000
+
+
 class LLMImpactBriefOutput(BaseModel):
     model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
@@ -58,6 +61,10 @@ class LLMImpactBriefOutput(BaseModel):
             if not isinstance(item, str):
                 raise ValueError("Each breaking_risks item must be a string")
             stripped = item.strip()
+            if len(stripped) > _MAX_BREAKING_RISK_CHARS:
+                raise ValueError(
+                    f"Each breaking_risks item must be at most {_MAX_BREAKING_RISK_CHARS} characters"
+                )
             if stripped:
                 cleaned.append(stripped)
         return cleaned
