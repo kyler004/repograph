@@ -484,6 +484,7 @@ export function App() {
           selectedNodeId={selectedNodeId}
           direction={direction}
           depth={depth}
+          isAdmin={isAdmin}
           collapsed={inspectorCollapsed}
           onToggleCollapse={() => setInspectorCollapsed((prev) => !prev)}
           onFocusBlastRadius={handleFocusNode}

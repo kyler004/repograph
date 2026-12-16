@@ -48,6 +48,7 @@ interface InspectorDrawerProps {
   selectedNodeId: string | null;
   direction: BlastDirection;
   depth: number;
+  isAdmin?: boolean;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onFocusBlastRadius: (nodeId: string) => void;
@@ -74,6 +75,7 @@ export function InspectorDrawer({
   selectedNodeId,
   direction,
   depth,
+  isAdmin = false,
   collapsed,
   onToggleCollapse,
   onFocusBlastRadius,
@@ -337,6 +339,7 @@ export function InspectorDrawer({
           selectedNodeId={selectedNodeId}
           direction={direction}
           depth={depth}
+          isAdmin={isAdmin}
         />
       )}
     </aside>

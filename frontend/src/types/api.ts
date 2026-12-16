@@ -251,12 +251,14 @@ export interface ImpactBriefResponse {
   total_impacted_nodes: number;
   cross_repo_edges: number;
   truncated?: boolean;
+  cached?: boolean;
 }
 
 export interface AIProviderStatus {
   provider: 'gemini' | 'openai';
   model: string;
   circuit_open: boolean;
+  circuit_retry_after_seconds?: number | null;
 }
 
 export interface AIStatusResponse {
@@ -269,6 +271,11 @@ export interface AIStatusResponse {
   rate_limit_per_minute: number;
   max_concurrent_requests: number;
   cache_ttl_seconds: number;
+}
+
+export interface AICircuitResetResponse {
+  reset_providers: Array<'gemini' | 'openai'>;
+  status: AIStatusResponse;
 }
 
 export type UserRole = 'admin' | 'viewer';
