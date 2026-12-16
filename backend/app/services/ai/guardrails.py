@@ -4,10 +4,12 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -28,13 +30,20 @@ logger = logging.getLogger(__name__)
 _RATE_LIMIT_WINDOW_SECONDS = 60
 _MAX_MEMORY_CACHE_ENTRIES = 512
 
+
+@dataclass
+class _SingleflightEntry:
+    task: asyncio.Task[ImpactBriefResponse]
+    waiters: int = 0
+
+
 _ai_redis_override: Any | None = None
 _ai_redis_override_set: bool = False
 
 _memory_brief_cache: dict[str, tuple[float, str]] = {}
 _semaphores: dict[tuple[int, int], asyncio.Semaphore] = {}
 _circuit_breakers: dict[str, tuple[int, float]] = {}
-_singleflight_tasks: dict[tuple[int, str], asyncio.Future[ImpactBriefResponse]] = {}
+_singleflight_tasks: dict[tuple[int, str], _SingleflightEntry] = {}
 _last_redis_warn_at: float = 0.0
 
 
@@ -299,6 +308,18 @@ async def set_cached_brief(cache_key: str, brief: ImpactBriefResponse) -> None:
     _memory_brief_cache[cache_key] = (now + ttl, payload)
 
 
+_CIRCUIT_FAIL_LUA = """
+local failures = redis.call("INCR", KEYS[1])
+redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1]))
+if failures >= tonumber(ARGV[2]) then
+    redis.call("SETEX", KEYS[2], tonumber(ARGV[3]), "1")
+    redis.call("DEL", KEYS[1])
+    return 1
+end
+return 0
+"""
+
+
 def _supports_circuit_redis(redis_client: Any | None) -> bool:
     return redis_client is not None and all(
         callable(getattr(redis_client, attr, None))
@@ -306,28 +327,45 @@ def _supports_circuit_redis(redis_client: Any | None) -> bool:
     )
 
 
-async def is_provider_circuit_open(provider: str) -> bool:
+async def get_provider_circuit_state(provider: str) -> tuple[bool, int | None]:
     settings = get_settings()
     if settings.AI_CIRCUIT_BREAKER_THRESHOLD <= 0:
-        return False
+        return False, None
 
     redis_client = get_ai_redis_client(settings)
     if _supports_circuit_redis(redis_client):
+        open_key = f"ai:cb:v1:open:{provider}"
         try:
-            val = await redis_client.get(f"ai:cb:v1:open:{provider}")
-            return bool(val)
-        except (RedisError, OSError, TimeoutError) as exc:
+            if callable(getattr(redis_client, "ttl", None)):
+                ttl = int(await redis_client.ttl(open_key))
+                if ttl > 0:
+                    return True, ttl
+                if ttl == -1:
+                    return True, settings.AI_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+                if ttl == -2:
+                    return False, None
+            val = await redis_client.get(open_key)
+            if val:
+                return True, settings.AI_CIRCUIT_BREAKER_COOLDOWN_SECONDS
+            return False, None
+        except (RedisError, OSError, TimeoutError, ValueError, TypeError) as exc:
             _warn_redis_throttled("Redis circuit breaker read failed; using local state", exc)
 
     state = _circuit_breakers.get(provider)
     if state is None:
-        return False
+        return False, None
     _failures, open_until = state
-    if open_until > time.monotonic():
-        return True
+    now = time.monotonic()
+    if open_until > now:
+        return True, max(1, math.ceil(open_until - now))
     if open_until > 0.0:
         _circuit_breakers.pop(provider, None)
-    return False
+    return False, None
+
+
+async def is_provider_circuit_open(provider: str) -> bool:
+    is_open, _retry_after = await get_provider_circuit_state(provider)
+    return is_open
 
 
 async def record_provider_success(provider: str) -> None:
@@ -355,6 +393,17 @@ async def record_provider_failure(provider: str) -> bool:
         fail_key = f"ai:cb:v1:fail:{provider}"
         open_key = f"ai:cb:v1:open:{provider}"
         try:
+            if callable(getattr(redis_client, "eval", None)):
+                res = await redis_client.eval(
+                    _CIRCUIT_FAIL_LUA,
+                    2,
+                    fail_key,
+                    open_key,
+                    max(cooldown * 2, 120),
+                    threshold,
+                    cooldown,
+                )
+                return int(res) == 1
             failures = int(await redis_client.incr(fail_key))
             await redis_client.expire(fail_key, max(cooldown * 2, 120))
             if failures >= threshold:
@@ -385,23 +434,32 @@ async def coalesce_brief_generation(
 
     loop = asyncio.get_running_loop()
     sf_key = (id(loop), cache_key)
-    existing = _singleflight_tasks.get(sf_key)
-    if existing is not None:
-        return await asyncio.shield(existing), True
+    entry = _singleflight_tasks.get(sf_key)
+    coalesced = entry is not None
+    if entry is None:
+        task = loop.create_task(factory())
+        entry = _SingleflightEntry(task=task, waiters=0)
+        _singleflight_tasks[sf_key] = entry
 
-    fut: asyncio.Future[ImpactBriefResponse] = loop.create_future()
-    _singleflight_tasks[sf_key] = fut
+        def _on_done(done_task: asyncio.Task[ImpactBriefResponse]) -> None:
+            if _singleflight_tasks.get(sf_key) is entry:
+                _singleflight_tasks.pop(sf_key, None)
+            if not done_task.cancelled():
+                done_task.exception()
+
+        task.add_done_callback(_on_done)
+
+    entry.waiters += 1
     try:
-        result = await factory()
-    except BaseException as exc:
-        if not fut.done():
-            fut.set_exception(exc)
-            fut.exception()
+        result = await asyncio.shield(entry.task)
+        return result, coalesced
+    except asyncio.CancelledError:
+        if entry.waiters <= 1 and not entry.task.done():
+            if _singleflight_tasks.get(sf_key) is entry:
+                _singleflight_tasks.pop(sf_key, None)
+            entry.task.cancel()
         raise
     finally:
-        if _singleflight_tasks.get(sf_key) is fut:
+        entry.waiters = max(0, entry.waiters - 1)
+        if entry.task.done() and _singleflight_tasks.get(sf_key) is entry:
             _singleflight_tasks.pop(sf_key, None)
-
-    if not fut.done():
-        fut.set_result(result)
-    return result, False

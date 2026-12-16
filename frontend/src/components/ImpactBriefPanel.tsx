@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RiCheckLine,
   RiFileCopyLine,
+  RiRefreshLine,
+  RiRestartLine,
   RiSparkling2Fill,
 } from '@remixicon/react';
 import { ApiError, apiClient } from '../api/client';
@@ -31,18 +33,88 @@ interface ImpactBriefPanelProps {
   selectedNodeId: string;
   direction: BlastDirection;
   depth: number;
+  isAdmin?: boolean;
 }
 
 function formatProviderName(provider: AIProviderStatus['provider']): string {
   return provider === 'gemini' ? 'Gemini' : 'OpenAI';
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback to execCommand below for non-HTTPS contexts
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    try {
+      textarea.select();
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      document.body.removeChild(textarea);
+    }
+  }
+
+  return false;
+}
+
+function formatFullBriefMarkdown(brief: ImpactBriefResponse): string {
+  const lines: string[] = [
+    `## Impact Brief: \`${brief.qualified_name}\``,
+    '',
+    `- **Risk Level:** ${brief.risk_level}`,
+    `- **Engine:** ${getBriefProviderLabel(brief)}${brief.model ? ` (\`${brief.model}\`)` : ''}`,
+    `- **Impacted Symbols:** ${brief.total_impacted_nodes}`,
+    `- **Cross-Repo Links:** ${brief.cross_repo_edges}`,
+    '',
+    '### Summary',
+    brief.summary,
+  ];
+
+  if (brief.impacted_repositories.length > 0) {
+    lines.push('', '### Impacted Repositories');
+    for (const repo of brief.impacted_repositories) {
+      const directPart = repo.direct_callers > 0 ? `, ${repo.direct_callers} direct callers` : '';
+      lines.push(
+        `- **${repo.repo_name}**: ${repo.affected_nodes} symbols across ${repo.affected_files} files${directPart}`
+      );
+    }
+  }
+
+  lines.push('', '### Breaking Risks');
+  if (brief.breaking_risks.length === 0) {
+    lines.push('- No breaking risks identified for this subgraph.');
+  } else {
+    for (const risk of brief.breaking_risks) {
+      lines.push(`- ${risk}`);
+    }
+  }
+
+  lines.push('', brief.migration_checklist_markdown);
+  return lines.join('\n');
+}
+
 export function ImpactBriefPanel({
   selectedNodeId,
   direction,
   depth,
+  isAdmin = false,
 }: ImpactBriefPanelProps) {
   const [aiStatus, setAiStatus] = useState<AIStatusResponse | null>(null);
+  const [resettingCircuit, setResettingCircuit] = useState(false);
   const [changeDesc, setChangeDesc] = useState('');
   const [brief, setBrief] = useState<ImpactBriefResponse | null>(null);
   const [briefLoading, setBriefLoading] = useState(false);
@@ -51,36 +123,38 @@ export function ImpactBriefPanel({
     nodeId: string;
     direction: BlastDirection;
     depth: number;
+    changeDescription: string;
   } | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<'checklist' | 'brief' | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
 
   const briefAbortRef = useRef<AbortController | null>(null);
   const briefRequestIdRef = useRef(0);
   const copyTimeoutRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
-  // Fetch AI runtime status once per mount
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
+  const refreshAIStatus = useCallback((signal?: AbortSignal) => {
     apiClient
-      .getAIStatus(controller.signal)
+      .getAIStatus(signal)
       .then((data) => {
-        if (!cancelled) setAiStatus(data);
+        if (mountedRef.current && !signal?.aborted) {
+          setAiStatus(data);
+        }
       })
       .catch(() => {
         // Degrade silently if status check is unavailable or aborted
       });
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
   }, []);
 
-  // Abort in-flight brief requests and clear timers on unmount
+  // Track mount lifecycle and fetch AI runtime status once on mount
   useEffect(() => {
+    mountedRef.current = true;
+    const controller = new AbortController();
+    refreshAIStatus(controller.signal);
+
     return () => {
+      mountedRef.current = false;
+      controller.abort();
       briefAbortRef.current?.abort();
       briefAbortRef.current = null;
       if (copyTimeoutRef.current !== null) {
@@ -88,7 +162,7 @@ export function ImpactBriefPanel({
         copyTimeoutRef.current = null;
       }
     };
-  }, []);
+  }, [refreshAIStatus]);
 
   // Cancel and reset AI brief state whenever selectedNodeId changes
   useEffect(() => {
@@ -104,11 +178,11 @@ export function ImpactBriefPanel({
     setBriefLoading(false);
     setBriefSnapshot(null);
     setChangeDesc('');
-    setCopied(false);
+    setCopiedTarget(null);
     setCopyError(null);
   }, [selectedNodeId]);
 
-  const handleGenerateBrief = async () => {
+  const handleGenerateBrief = async (forceRefresh = false) => {
     if (!selectedNodeId || briefLoading) return;
     briefAbortRef.current?.abort();
     const controller = new AbortController();
@@ -117,6 +191,7 @@ export function ImpactBriefPanel({
     const reqNodeId = selectedNodeId;
     const reqDirection = direction;
     const reqDepth = depth;
+    const trimmedDesc = changeDesc.trim();
 
     setBriefLoading(true);
     setBriefError(null);
@@ -126,14 +201,23 @@ export function ImpactBriefPanel({
         direction: reqDirection,
         depth: reqDepth,
         maxNodes: 250,
-        changeDescription: changeDesc.trim() || undefined,
+        changeDescription: trimmedDesc || undefined,
+        forceRefresh,
         signal: controller.signal,
       });
       if (requestId !== briefRequestIdRef.current || controller.signal.aborted) {
         return;
       }
       setBrief(resp);
-      setBriefSnapshot({ nodeId: reqNodeId, direction: reqDirection, depth: reqDepth });
+      setBriefSnapshot({
+        nodeId: reqNodeId,
+        direction: reqDirection,
+        depth: reqDepth,
+        changeDescription: trimmedDesc,
+      });
+      if (resp.source_mode === 'heuristic') {
+        refreshAIStatus();
+      }
     } catch (err) {
       const isAbort =
         controller.signal.aborted ||
@@ -163,38 +247,25 @@ export function ImpactBriefPanel({
     setBriefLoading(false);
   };
 
-  const handleCopyChecklist = async () => {
-    if (!brief) return;
-    const text = brief.migration_checklist_markdown;
-    let copiedOk = false;
-
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        copiedOk = true;
-      } catch {
-        copiedOk = false;
+  const handleResetCircuit = async () => {
+    if (!isAdmin || resettingCircuit) return;
+    setResettingCircuit(true);
+    try {
+      const res = await apiClient.resetAICircuitBreaker();
+      if (mountedRef.current) {
+        setAiStatus(res.status);
+      }
+    } catch {
+      // Keep current status on transient error
+    } finally {
+      if (mountedRef.current) {
+        setResettingCircuit(false);
       }
     }
+  };
 
-    if (!copiedOk && typeof document !== 'undefined') {
-      const textarea = document.createElement('textarea');
-      textarea.value = text;
-      textarea.setAttribute('readonly', '');
-      textarea.style.position = 'fixed';
-      textarea.style.opacity = '0';
-      textarea.style.pointerEvents = 'none';
-      document.body.appendChild(textarea);
-      try {
-        textarea.select();
-        copiedOk = document.execCommand('copy');
-      } catch {
-        copiedOk = false;
-      } finally {
-        document.body.removeChild(textarea);
-      }
-    }
-
+  const handleCopy = async (text: string, target: 'checklist' | 'brief') => {
+    const copiedOk = await copyTextToClipboard(text);
     if (copyTimeoutRef.current !== null) {
       window.clearTimeout(copyTimeoutRef.current);
       copyTimeoutRef.current = null;
@@ -202,13 +273,13 @@ export function ImpactBriefPanel({
 
     if (copiedOk) {
       setCopyError(null);
-      setCopied(true);
+      setCopiedTarget(target);
       copyTimeoutRef.current = window.setTimeout(() => {
-        setCopied(false);
+        setCopiedTarget(null);
         copyTimeoutRef.current = null;
       }, 1800);
     } else {
-      setCopied(false);
+      setCopiedTarget(null);
       setCopyError('Clipboard access unavailable — select and copy manually.');
     }
   };
@@ -217,6 +288,18 @@ export function ImpactBriefPanel({
   const activeProvider =
     configuredProviders.find((p) => !p.circuit_open) ?? configuredProviders[0] ?? null;
   const openCircuits = configuredProviders.filter((p) => p.circuit_open);
+  const maxCooldownSeconds = openCircuits.reduce<number | null>((maxVal, item) => {
+    const ttl = item.circuit_retry_after_seconds;
+    if (typeof ttl !== 'number' || ttl <= 0) return maxVal;
+    return maxVal === null ? ttl : Math.max(maxVal, ttl);
+  }, null);
+
+  const controlsChanged =
+    briefSnapshot !== null &&
+    (briefSnapshot.direction !== direction || briefSnapshot.depth !== depth);
+  const changeDescEdited =
+    briefSnapshot !== null && briefSnapshot.changeDescription !== changeDesc.trim();
+  const isBriefStale = controlsChanged || changeDescEdited;
 
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -240,9 +323,26 @@ export function ImpactBriefPanel({
             }
           />
           {openCircuits.length > 0 && (
-            <span className="text-bridge-300 shrink-0">
-              {openCircuits.map((p) => formatProviderName(p.provider)).join('/')} cooldown
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-bridge-300">
+                {openCircuits.map((p) => formatProviderName(p.provider)).join('/')} cooldown
+                {maxCooldownSeconds ? ` · ${maxCooldownSeconds}s` : ''}
+              </span>
+              {isAdmin && (
+                <Button
+                  id="reset-ai-circuit-button"
+                  size="xs"
+                  variant="ghost"
+                  loading={resettingCircuit}
+                  onClick={handleResetCircuit}
+                  title="Reset tripped AI circuit breakers"
+                  leadingIcon={<RiRestartLine className="w-3 h-3" />}
+                  className="h-6 px-1.5 text-[10px]"
+                >
+                  Reset
+                </Button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -273,7 +373,7 @@ export function ImpactBriefPanel({
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !briefLoading) {
                 e.preventDefault();
-                void handleGenerateBrief();
+                void handleGenerateBrief(false);
               }
             }}
             placeholder="e.g. Add required currency field to invoice payload..."
@@ -284,12 +384,24 @@ export function ImpactBriefPanel({
             id="generate-impact-brief-button"
             variant="cobalt"
             loading={briefLoading}
-            onClick={handleGenerateBrief}
+            onClick={() => void handleGenerateBrief(false)}
             leadingIcon={<RiSparkling2Fill className="w-3.5 h-3.5" />}
             className="flex-1"
           >
             {briefLoading ? 'Analyzing Subgraph...' : 'Generate Impact Brief'}
           </Button>
+          {!briefLoading && brief && (
+            <Button
+              id="refresh-impact-brief-button"
+              variant="outline"
+              onClick={() => void handleGenerateBrief(true)}
+              title="Bypass cache and regenerate brief"
+              aria-label="Force refresh brief"
+              leadingIcon={<RiRefreshLine className="w-3.5 h-3.5" />}
+            >
+              Refresh
+            </Button>
+          )}
           {briefLoading && (
             <Button
               id="cancel-impact-brief-button"
@@ -306,14 +418,23 @@ export function ImpactBriefPanel({
 
       {brief && (
         <div id="impact-brief-result" className="space-y-4">
-          {briefSnapshot &&
-            (briefSnapshot.direction !== direction || briefSnapshot.depth !== depth) && (
-              <AlertBanner
-                tone="warning"
-                title="Graph controls changed"
-                description={`Showing brief for ${briefSnapshot.direction} (${briefSnapshot.depth} hops). Canvas is now ${direction} (${depth} hops) — regenerate to update.`}
-              />
-            )}
+          {isBriefStale && briefSnapshot && (
+            <AlertBanner
+              tone="warning"
+              title={
+                controlsChanged && changeDescEdited
+                  ? 'Graph controls & change context updated'
+                  : controlsChanged
+                    ? 'Graph controls changed'
+                    : 'Change context updated'
+              }
+              description={
+                controlsChanged
+                  ? `Showing brief for ${briefSnapshot.direction} (${briefSnapshot.depth} hops). Canvas is now ${direction} (${depth} hops) — regenerate to update.`
+                  : 'Proposed change context edited — regenerate to update the brief.'
+              }
+            />
+          )}
 
           {brief.truncated && (
             <AlertBanner
@@ -328,13 +449,36 @@ export function ImpactBriefPanel({
               <Badge id="impact-risk-badge" variant={getRiskBadgeVariant(brief.risk_level)}>
                 {brief.risk_level} Risk
               </Badge>
-              <Badge
-                variant={brief.source_mode === 'llm' ? 'cobalt' : 'navy'}
-                mono
-                title={brief.model ?? undefined}
-              >
-                {getBriefProviderLabel(brief)}
-              </Badge>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                {brief.cached && (
+                  <Badge variant="navy" mono>
+                    Cached
+                  </Badge>
+                )}
+                <Badge
+                  variant={brief.source_mode === 'llm' ? 'cobalt' : 'navy'}
+                  mono
+                  title={brief.model ?? undefined}
+                >
+                  {getBriefProviderLabel(brief)}
+                </Badge>
+                <Button
+                  id="copy-full-brief-button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => void handleCopy(formatFullBriefMarkdown(brief), 'brief')}
+                  title="Copy full impact brief as Markdown"
+                  leadingIcon={
+                    copiedTarget === 'brief' ? (
+                      <RiCheckLine className="w-3.5 h-3.5 text-signal-400" />
+                    ) : (
+                      <RiFileCopyLine className="w-3.5 h-3.5" />
+                    )
+                  }
+                >
+                  {copiedTarget === 'brief' ? 'Copied' : 'Copy Brief'}
+                </Button>
+              </div>
             </div>
             <div className="text-[11px] font-mono text-ink-muted break-all">
               {brief.qualified_name}
@@ -411,16 +555,16 @@ export function ImpactBriefPanel({
               <Button
                 size="xs"
                 variant="ghost"
-                onClick={handleCopyChecklist}
+                onClick={() => void handleCopy(brief.migration_checklist_markdown, 'checklist')}
                 leadingIcon={
-                  copied ? (
+                  copiedTarget === 'checklist' ? (
                     <RiCheckLine className="w-3.5 h-3.5 text-signal-400" />
                   ) : (
                     <RiFileCopyLine className="w-3.5 h-3.5" />
                   )
                 }
               >
-                {copied ? 'Copied' : 'Copy MD'}
+                {copiedTarget === 'checklist' ? 'Copied' : 'Copy MD'}
               </Button>
             </div>
             {copyError && <p className="text-[11px] text-crimson-300">{copyError}</p>}

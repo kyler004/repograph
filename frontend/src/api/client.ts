@@ -1,4 +1,5 @@
 import type {
+  AICircuitResetResponse,
   AIStatusResponse,
   ApiKeyCreatedResponse,
   ApiKeyCreatePayload,
@@ -390,12 +391,19 @@ export const apiClient = {
 
   getAIStatus: (signal?: AbortSignal) => request<AIStatusResponse>('/ai/status', { signal }),
 
+  resetAICircuitBreaker: (provider?: 'gemini' | 'openai') =>
+    request<AICircuitResetResponse>('/ai/circuit-breaker/reset', {
+      method: 'POST',
+      body: JSON.stringify(provider ? { provider } : {}),
+    }),
+
   generateImpactBrief: (params: {
     nodeId: string;
     direction: BlastDirection;
     depth: number;
     maxNodes?: number;
     changeDescription?: string;
+    forceRefresh?: boolean;
     signal?: AbortSignal;
   }) =>
     request<ImpactBriefResponse>('/ai/impact-brief', {
@@ -407,6 +415,7 @@ export const apiClient = {
         depth: params.depth,
         max_nodes: params.maxNodes ?? 250,
         change_description: params.changeDescription || null,
+        force_refresh: Boolean(params.forceRefresh),
       }),
     }),
 };

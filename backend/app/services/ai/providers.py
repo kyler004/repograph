@@ -168,6 +168,7 @@ def get_ai_http_client() -> httpx.AsyncClient:
     ):
         _shared_http_client = httpx.AsyncClient(
             limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+            follow_redirects=False,
         )
         _shared_http_client_loop_id = loop_id
         _shared_http_client_injected = False
@@ -245,7 +246,8 @@ class GeminiProvider:
                         "responseSchema": self._RESPONSE_SCHEMA,
                     },
                 },
-                timeout=timeout,
+                timeout=httpx.Timeout(timeout, connect=min(10.0, timeout)),
+                follow_redirects=False,
             )
             resp.raise_for_status()
             body = resp.json()
@@ -367,7 +369,8 @@ class OpenAIProvider:
                         {"role": "user", "content": user_text},
                     ],
                 },
-                timeout=timeout,
+                timeout=httpx.Timeout(timeout, connect=min(10.0, timeout)),
+                follow_redirects=False,
             )
             resp.raise_for_status()
             body = resp.json()
