@@ -15,6 +15,7 @@ class ImpactBriefRequest(BaseModel):
     depth: int = Field(default=3, ge=1, le=6)
     max_nodes: int = Field(default=250, ge=1, le=500)
     change_description: str | None = Field(default=None, max_length=1000)
+    force_refresh: bool = False
 
 
 class ImpactedRepoSummary(BaseModel):
@@ -38,6 +39,7 @@ class ImpactBriefResponse(BaseModel):
     total_impacted_nodes: int
     cross_repo_edges: int
     truncated: bool = False
+    cached: bool = False
 
 
 _MAX_BREAKING_RISK_CHARS = 2000
@@ -74,6 +76,7 @@ class AIProviderStatus(BaseModel):
     provider: Literal["gemini", "openai"]
     model: str
     circuit_open: bool = False
+    circuit_retry_after_seconds: int | None = None
 
 
 class AIStatusResponse(BaseModel):
@@ -86,3 +89,12 @@ class AIStatusResponse(BaseModel):
     rate_limit_per_minute: int
     max_concurrent_requests: int
     cache_ttl_seconds: int
+
+
+class AICircuitResetRequest(BaseModel):
+    provider: Literal["gemini", "openai"] | None = None
+
+
+class AICircuitResetResponse(BaseModel):
+    reset_providers: list[Literal["gemini", "openai"]]
+    status: AIStatusResponse

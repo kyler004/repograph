@@ -4,21 +4,44 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_async_session
-from app.core.deps import AuthPrincipal, require_user
-from app.schemas.ai import AIStatusResponse, ImpactBriefRequest, ImpactBriefResponse
+from app.core.deps import AuthPrincipal, require_admin, require_user
+from app.core.rate_limit import rate_limit_by_user
+from app.schemas.ai import (
+    AICircuitResetRequest,
+    AICircuitResetResponse,
+    AIStatusResponse,
+    ImpactBriefRequest,
+    ImpactBriefResponse,
+)
 from app.services.ai.guardrails import AIRateLimitExceededError, check_ai_rate_limit
 from app.services.impact_brief_service import (
     generate_impact_brief_from_context,
     get_ai_status,
     load_impact_brief_context,
+    reset_ai_circuit_breakers,
 )
 
 router = APIRouter(dependencies=[Depends(require_user)])
 
 
-@router.get("/status", response_model=AIStatusResponse)
+@router.get(
+    "/status",
+    response_model=AIStatusResponse,
+    dependencies=[Depends(rate_limit_by_user("api", "API_RATE_LIMIT_PER_MINUTE"))],
+)
 async def ai_status_endpoint() -> AIStatusResponse:
     return await get_ai_status()
+
+
+@router.post(
+    "/circuit-breaker/reset",
+    response_model=AICircuitResetResponse,
+    dependencies=[Depends(require_admin)],
+)
+async def ai_circuit_breaker_reset_endpoint(
+    payload: AICircuitResetRequest | None = None,
+) -> AICircuitResetResponse:
+    return await reset_ai_circuit_breakers(payload.provider if payload else None)
 
 
 @router.post("/impact-brief", response_model=ImpactBriefResponse)
@@ -56,4 +79,5 @@ async def impact_brief_endpoint(
     return await generate_impact_brief_from_context(
         context=context,
         change_description=payload.change_description,
+        force_refresh=payload.force_refresh,
     )

@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import select
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.models.repository import Repository
 from app.schemas.ai import (
+    AICircuitResetResponse,
     AIProviderStatus,
     AIStatusResponse,
     BlastDirection,
@@ -25,6 +26,7 @@ from app.services.ai.guardrails import (
     build_brief_cache_key,
     coalesce_brief_generation,
     get_cached_brief,
+    get_provider_circuit_state,
     is_provider_circuit_open,
     record_provider_failure,
     record_provider_success,
@@ -151,6 +153,8 @@ async def load_impact_brief_context(
 async def generate_impact_brief_from_context(
     context: ImpactBriefContext,
     change_description: str | None = None,
+    *,
+    force_refresh: bool = False,
 ) -> ImpactBriefResponse:
     started_at = time.perf_counter()
     target = context.target
@@ -188,22 +192,24 @@ async def generate_impact_brief_from_context(
         provider_targets=[(p.name, p.model) for p in providers],
         spec_hash=prompt_hash,
     )
-    cached = await get_cached_brief(cache_key)
-    if cached is not None:
-        _log_ai_brief_event(
-            node_id=context.node_id,
-            direction=context.direction,
-            depth=context.depth,
-            max_nodes=context.max_nodes,
-            response=cached,
-            subgraph=subgraph,
-            rubric_risk_level=rubric_risk_level,
-            latency_ms=(time.perf_counter() - started_at) * 1000.0,
-            cache_hit=True,
-            coalesced=False,
-            fallback_reason=None,
-        )
-        return cached
+    if not force_refresh:
+        cached = await get_cached_brief(cache_key)
+        if cached is not None:
+            cached_resp = cached.model_copy(update={"cached": True})
+            _log_ai_brief_event(
+                node_id=context.node_id,
+                direction=context.direction,
+                depth=context.depth,
+                max_nodes=context.max_nodes,
+                response=cached_resp,
+                subgraph=subgraph,
+                rubric_risk_level=rubric_risk_level,
+                latency_ms=(time.perf_counter() - started_at) * 1000.0,
+                cache_hit=True,
+                coalesced=False,
+                fallback_reason=None,
+            )
+            return cached_resp
 
     system_prompt, user_message = build_impact_brief_prompt(
         target=target,
@@ -268,6 +274,7 @@ async def generate_impact_brief_from_context(
                             total_impacted_nodes=stats.total_impacted_nodes,
                             cross_repo_edges=stats.cross_repo_edges,
                             truncated=bool(subgraph["metrics"].get("truncated", False)),
+                            cached=False,
                         )
                         await set_cached_brief(cache_key, response)
                         return response
@@ -300,10 +307,15 @@ async def generate_impact_brief_from_context(
             fallback_reason_holder[0] = "provider_error"
         return build_heuristic_brief(target, subgraph, stats, change_description)
 
-    response, coalesced = await coalesce_brief_generation(
-        cache_key,
-        _execute_llm_or_fallback,
-    )
+    if force_refresh:
+        response = await _execute_llm_or_fallback()
+        coalesced = False
+    else:
+        response, coalesced = await coalesce_brief_generation(
+            cache_key,
+            _execute_llm_or_fallback,
+        )
+
     fallback_reason = (
         None
         if response.source_mode == "llm"
@@ -335,11 +347,13 @@ async def get_ai_status() -> AIStatusResponse:
     provider_statuses: list[AIProviderStatus] = []
     for provider in providers:
         if provider.name in ("gemini", "openai"):
+            circuit_open, retry_after = await get_provider_circuit_state(provider.name)
             provider_statuses.append(
                 AIProviderStatus(
                     provider=provider.name,
                     model=provider.model,
-                    circuit_open=await is_provider_circuit_open(provider.name),
+                    circuit_open=circuit_open,
+                    circuit_retry_after_seconds=retry_after,
                 )
             )
     return AIStatusResponse(
@@ -355,6 +369,20 @@ async def get_ai_status() -> AIStatusResponse:
     )
 
 
+async def reset_ai_circuit_breakers(
+    provider: Literal["gemini", "openai"] | None = None,
+) -> AICircuitResetResponse:
+    targets: list[Literal["gemini", "openai"]] = (
+        [provider] if provider is not None else ["gemini", "openai"]
+    )
+    for target_provider in targets:
+        await record_provider_success(target_provider)
+    return AICircuitResetResponse(
+        reset_providers=targets,
+        status=await get_ai_status(),
+    )
+
+
 async def generate_impact_brief(
     session: AsyncSession,
     node_id: UUID,
@@ -362,6 +390,8 @@ async def generate_impact_brief(
     depth: int = 3,
     change_description: str | None = None,
     max_nodes: int = 250,
+    *,
+    force_refresh: bool = False,
 ) -> ImpactBriefResponse | None:
     context = await load_impact_brief_context(
         session=session,
@@ -375,4 +405,5 @@ async def generate_impact_brief(
     return await generate_impact_brief_from_context(
         context=context,
         change_description=change_description,
+        force_refresh=force_refresh,
     )
