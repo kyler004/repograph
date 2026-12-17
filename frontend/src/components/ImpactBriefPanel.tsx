@@ -114,6 +114,8 @@ export function ImpactBriefPanel({
   isAdmin = false,
 }: ImpactBriefPanelProps) {
   const [aiStatus, setAiStatus] = useState<AIStatusResponse | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [cooldownSecondsLeft, setCooldownSecondsLeft] = useState<number | null>(null);
   const [resettingCircuit, setResettingCircuit] = useState(false);
   const [changeDesc, setChangeDesc] = useState('');
   const [brief, setBrief] = useState<ImpactBriefResponse | null>(null);
@@ -127,11 +129,23 @@ export function ImpactBriefPanel({
   } | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<'checklist' | 'brief' | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
+  const [copyErrorTarget, setCopyErrorTarget] = useState<'checklist' | 'brief' | null>(null);
 
   const briefAbortRef = useRef<AbortController | null>(null);
   const briefRequestIdRef = useRef(0);
   const copyTimeoutRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
+
+  const configuredProviders = aiStatus?.configured_providers ?? [];
+  const activeProvider =
+    configuredProviders.find((p) => !p.circuit_open) ?? configuredProviders[0] ?? null;
+  const openCircuits = configuredProviders.filter((p) => p.circuit_open);
+  const hasOpenCircuits = openCircuits.length > 0;
+  const statusMaxCooldown = openCircuits.reduce<number | null>((maxVal, item) => {
+    const ttl = item.circuit_retry_after_seconds;
+    if (typeof ttl !== 'number' || ttl <= 0) return maxVal;
+    return maxVal === null ? ttl : Math.max(maxVal, ttl);
+  }, null);
 
   const refreshAIStatus = useCallback((signal?: AbortSignal) => {
     apiClient
@@ -164,6 +178,27 @@ export function ImpactBriefPanel({
     };
   }, [refreshAIStatus]);
 
+  // Sync cooldown countdown whenever fresh server status arrives
+  useEffect(() => {
+    setCooldownSecondsLeft(statusMaxCooldown);
+    setStatusError(null);
+  }, [aiStatus, statusMaxCooldown]);
+
+  // Tick circuit cooldown countdown each second and refresh status at 0
+  useEffect(() => {
+    if (!hasOpenCircuits || cooldownSecondsLeft === null || cooldownSecondsLeft <= 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const next = cooldownSecondsLeft - 1;
+      setCooldownSecondsLeft(next);
+      if (next === 0) {
+        refreshAIStatus();
+      }
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [hasOpenCircuits, cooldownSecondsLeft, refreshAIStatus]);
+
   // Cancel and reset AI brief state whenever selectedNodeId changes
   useEffect(() => {
     briefAbortRef.current?.abort();
@@ -180,6 +215,8 @@ export function ImpactBriefPanel({
     setChangeDesc('');
     setCopiedTarget(null);
     setCopyError(null);
+    setCopyErrorTarget(null);
+    setStatusError(null);
   }, [selectedNodeId]);
 
   const handleGenerateBrief = async (forceRefresh = false) => {
@@ -192,6 +229,7 @@ export function ImpactBriefPanel({
     const reqDirection = direction;
     const reqDepth = depth;
     const trimmedDesc = changeDesc.trim();
+    const hadOpenCircuit = hasOpenCircuits;
 
     setBriefLoading(true);
     setBriefError(null);
@@ -215,7 +253,7 @@ export function ImpactBriefPanel({
         depth: reqDepth,
         changeDescription: trimmedDesc,
       });
-      if (resp.source_mode === 'heuristic') {
+      if (resp.source_mode === 'heuristic' || hadOpenCircuit) {
         refreshAIStatus();
       }
     } catch (err) {
@@ -250,13 +288,18 @@ export function ImpactBriefPanel({
   const handleResetCircuit = async () => {
     if (!isAdmin || resettingCircuit) return;
     setResettingCircuit(true);
+    setStatusError(null);
     try {
       const res = await apiClient.resetAICircuitBreaker();
       if (mountedRef.current) {
         setAiStatus(res.status);
       }
-    } catch {
-      // Keep current status on transient error
+    } catch (err) {
+      if (mountedRef.current) {
+        setStatusError(
+          err instanceof Error ? err.message : 'Failed to reset AI circuit breaker'
+        );
+      }
     } finally {
       if (mountedRef.current) {
         setResettingCircuit(false);
@@ -273,6 +316,7 @@ export function ImpactBriefPanel({
 
     if (copiedOk) {
       setCopyError(null);
+      setCopyErrorTarget(null);
       setCopiedTarget(target);
       copyTimeoutRef.current = window.setTimeout(() => {
         setCopiedTarget(null);
@@ -280,19 +324,10 @@ export function ImpactBriefPanel({
       }, 1800);
     } else {
       setCopiedTarget(null);
+      setCopyErrorTarget(target);
       setCopyError('Clipboard access unavailable — select and copy manually.');
     }
   };
-
-  const configuredProviders = aiStatus?.configured_providers ?? [];
-  const activeProvider =
-    configuredProviders.find((p) => !p.circuit_open) ?? configuredProviders[0] ?? null;
-  const openCircuits = configuredProviders.filter((p) => p.circuit_open);
-  const maxCooldownSeconds = openCircuits.reduce<number | null>((maxVal, item) => {
-    const ttl = item.circuit_retry_after_seconds;
-    if (typeof ttl !== 'number' || ttl <= 0) return maxVal;
-    return maxVal === null ? ttl : Math.max(maxVal, ttl);
-  }, null);
 
   const controlsChanged =
     briefSnapshot !== null &&
@@ -322,11 +357,13 @@ export function ImpactBriefPanel({
                 : 'Graph Rubric (heuristic)'
             }
           />
-          {openCircuits.length > 0 && (
+          {hasOpenCircuits && (
             <div className="flex items-center gap-1.5 shrink-0">
               <span className="text-bridge-300">
                 {openCircuits.map((p) => formatProviderName(p.provider)).join('/')} cooldown
-                {maxCooldownSeconds ? ` · ${maxCooldownSeconds}s` : ''}
+                {cooldownSecondsLeft !== null && cooldownSecondsLeft > 0
+                  ? ` · ${cooldownSecondsLeft}s`
+                  : ''}
               </span>
               {isAdmin && (
                 <Button
@@ -346,6 +383,8 @@ export function ImpactBriefPanel({
           )}
         </div>
       )}
+
+      {statusError && <AlertBanner tone="danger" title={statusError} />}
 
       <div className="space-y-2.5">
         <div>
@@ -480,6 +519,9 @@ export function ImpactBriefPanel({
                 </Button>
               </div>
             </div>
+            {copyError && copyErrorTarget === 'brief' && (
+              <p className="text-[11px] text-crimson-300">{copyError}</p>
+            )}
             <div className="text-[11px] font-mono text-ink-muted break-all">
               {brief.qualified_name}
             </div>
@@ -567,7 +609,9 @@ export function ImpactBriefPanel({
                 {copiedTarget === 'checklist' ? 'Copied' : 'Copy MD'}
               </Button>
             </div>
-            {copyError && <p className="text-[11px] text-crimson-300">{copyError}</p>}
+            {copyError && copyErrorTarget === 'checklist' && (
+              <p className="text-[11px] text-crimson-300">{copyError}</p>
+            )}
             <pre className="p-3 rounded-[var(--radius-sm)] bg-canvas border border-border-hairline text-[11px] font-mono text-ink-secondary whitespace-pre-wrap leading-relaxed">
               {brief.migration_checklist_markdown}
             </pre>
