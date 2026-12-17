@@ -36,12 +36,19 @@ async def ai_status_endpoint() -> AIStatusResponse:
 @router.post(
     "/circuit-breaker/reset",
     response_model=AICircuitResetResponse,
-    dependencies=[Depends(require_admin)],
+    dependencies=[
+        Depends(require_admin),
+        Depends(rate_limit_by_user("api", "API_RATE_LIMIT_PER_MINUTE")),
+    ],
 )
 async def ai_circuit_breaker_reset_endpoint(
     payload: AICircuitResetRequest | None = None,
+    principal: AuthPrincipal = Depends(require_admin),
 ) -> AICircuitResetResponse:
-    return await reset_ai_circuit_breakers(payload.provider if payload else None)
+    return await reset_ai_circuit_breakers(
+        payload.provider if payload else None,
+        actor_user_id=principal.user.id,
+    )
 
 
 @router.post("/impact-brief", response_model=ImpactBriefResponse)

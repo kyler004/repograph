@@ -22,6 +22,7 @@ _shared_http_client_loop_id: int | None = None
 _shared_http_client_injected: bool = False
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_MAX_PROVIDER_RESPONSE_BYTES = 1_048_576
 _RISK_LEVEL_VALUES: list[str] = list(get_args(RiskLevel))
 
 
@@ -101,6 +102,25 @@ def _safe_int(value: Any) -> int | None:
 
 def _serialize_user_payload(user_payload: str | dict[str, Any]) -> str:
     return user_payload if isinstance(user_payload, str) else json.dumps(user_payload)
+
+
+def _parse_provider_json_body(
+    provider: str,
+    model: str,
+    resp: httpx.Response,
+) -> dict[str, Any]:
+    if len(resp.content) > _MAX_PROVIDER_RESPONSE_BYTES:
+        raise AIProviderError(
+            provider,
+            model,
+            f"Response body exceeds {_MAX_PROVIDER_RESPONSE_BYTES} byte limit",
+            status_code=resp.status_code,
+            retryable=False,
+        )
+    body = resp.json()
+    if not isinstance(body, dict):
+        raise AIProviderError(provider, model, "Response body is not a JSON object")
+    return body
 
 
 def _wrap_provider_exception(
@@ -250,9 +270,7 @@ class GeminiProvider:
                 follow_redirects=False,
             )
             resp.raise_for_status()
-            body = resp.json()
-            if not isinstance(body, dict):
-                raise AIProviderError("gemini", self.model, "Response body is not a JSON object")
+            body = _parse_provider_json_body("gemini", self.model, resp)
 
             candidates = body.get("candidates")
             if not isinstance(candidates, list) or not candidates:
@@ -373,9 +391,7 @@ class OpenAIProvider:
                 follow_redirects=False,
             )
             resp.raise_for_status()
-            body = resp.json()
-            if not isinstance(body, dict):
-                raise AIProviderError("openai", self.model, "Response body is not a JSON object")
+            body = _parse_provider_json_body("openai", self.model, resp)
 
             choices = body.get("choices")
             if not isinstance(choices, list) or not choices:

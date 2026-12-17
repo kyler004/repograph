@@ -23,6 +23,7 @@ from app.services.ai.heuristic import (
     build_heuristic_brief,
     compute_risk_level,
     compute_subgraph_stats,
+    max_risk_level,
 )
 from app.services.ai.prompt_builder import (
     PROMPT_MAX_CONTEXT_CHARS,
@@ -82,6 +83,7 @@ __all__ = [
     "get_impact_analyst_prompt",
     "get_provider_circuit_state",
     "is_provider_circuit_open",
+    "max_risk_level",
     "record_provider_failure",
     "record_provider_success",
     "reset_ai_guardrails_state",

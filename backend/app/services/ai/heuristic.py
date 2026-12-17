@@ -10,6 +10,18 @@ from app.schemas.ai import (
     ImpactedRepoSummary,
     RiskLevel,
 )
+from app.services.ai.sanitization import sanitize_text_for_llm
+
+_RISK_LEVEL_RANK: dict[RiskLevel, int] = {
+    "Low": 0,
+    "Medium": 1,
+    "High": 2,
+    "Critical": 3,
+}
+
+
+def max_risk_level(a: RiskLevel, b: RiskLevel) -> RiskLevel:
+    return a if _RISK_LEVEL_RANK[a] >= _RISK_LEVEL_RANK[b] else b
 
 
 @dataclass(frozen=True)
@@ -139,11 +151,12 @@ def build_heuristic_brief(
     for ce in stats.cross_bridges[:5]:
         s = stats.node_by_id.get(str(ce["source_node_id"]))
         t = stats.node_by_id.get(str(ce["target_node_id"]))
-        route = (
+        raw_route = (
             (ce.get("metadata") or {}).get("server_route")
             or (t or {}).get("normalized_route")
             or "API contract"
         )
+        route = sanitize_text_for_llm(str(raw_route))
         if s and t:
             line_no = ce.get("call_site_line") or s["start_line"]
             breaking_risks.append(
@@ -152,9 +165,13 @@ def build_heuristic_brief(
             )
 
     if target["node_type"] == "api_endpoint":
+        target_route = target.get("normalized_route")
+        safe_target_route = (
+            sanitize_text_for_llm(str(target_route)) if target_route else target["name"]
+        )
         breaking_risks.append(
             f"HTTP contract signature or response schema changes to "
-            f"`{target.get('normalized_route') or target['name']}` require synchronized client updates."
+            f"`{safe_target_route}` require synchronized client updates."
         )
 
     if stats.hop1_count > 0:
@@ -169,7 +186,11 @@ def build_heuristic_brief(
             f"verify local unit tests in `{target['repo_name']}`."
         )
 
-    cleaned_intent = change_description.strip() if change_description else ""
+    cleaned_intent = (
+        sanitize_text_for_llm(change_description.strip())
+        if change_description and change_description.strip()
+        else ""
+    )
     intent_clause = f" Intent: {cleaned_intent}." if cleaned_intent else ""
     summary = (
         f"Modifying `{target['qualified_name']}` ({target['node_type']}) impacts "
