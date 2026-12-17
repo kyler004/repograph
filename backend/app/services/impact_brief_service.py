@@ -214,29 +214,45 @@ async def generate_impact_brief_from_context(
             )
             return cached_resp
 
-    system_prompt, user_message = build_impact_brief_prompt(
-        target=target,
-        subgraph=subgraph,
-        stats=stats,
-        direction=context.direction,
-        depth=context.depth,
-        max_nodes=context.max_nodes,
-        change_description=change_description,
-    )
-
     usage_holder: list[TokenUsage] = []
     fallback_reason_holder: list[str | None] = [None]
     risk_floored_holder: list[bool] = [False]
 
     async def _execute_llm_or_fallback() -> ImpactBriefResponse:
         skipped_circuit = False
+        eligible_providers = []
+        for provider in providers:
+            if await is_provider_circuit_open(provider.name):
+                skipped_circuit = True
+                logger.warning(
+                    "Skipping AI provider %s (%s): circuit breaker is open",
+                    provider.name,
+                    provider.model,
+                )
+                continue
+            eligible_providers.append(provider)
+
+        if not eligible_providers:
+            fallback_reason_holder[0] = "circuit_open"
+            return build_heuristic_brief(target, subgraph, stats, change_description)
+
+        system_prompt, user_message = build_impact_brief_prompt(
+            target=target,
+            subgraph=subgraph,
+            stats=stats,
+            direction=context.direction,
+            depth=context.depth,
+            max_nodes=context.max_nodes,
+            change_description=change_description,
+        )
+
         attempted_provider = False
         try:
             async with acquire_llm_slot(
                 wait_timeout=_LLM_SLOT_WAIT_TIMEOUT,
-                provider_count=len(providers),
+                provider_count=len(eligible_providers),
             ):
-                for provider in providers:
+                for provider in eligible_providers:
                     if await is_provider_circuit_open(provider.name):
                         skipped_circuit = True
                         logger.warning(
@@ -389,12 +405,24 @@ async def get_ai_status() -> AIStatusResponse:
 
 async def reset_ai_circuit_breakers(
     provider: Literal["gemini", "openai"] | None = None,
+    *,
+    actor_user_id: UUID | None = None,
 ) -> AICircuitResetResponse:
     targets: list[Literal["gemini", "openai"]] = (
         [provider] if provider is not None else ["gemini", "openai"]
     )
     for target_provider in targets:
         await record_provider_success(target_provider)
+    logger.info(
+        json.dumps(
+            {
+                "event": "ai_circuit_breaker_reset",
+                "admin_user_id": str(actor_user_id) if actor_user_id else None,
+                "reset_providers": targets,
+            },
+            separators=(",", ":"),
+        )
+    )
     return AICircuitResetResponse(
         reset_providers=targets,
         status=await get_ai_status(),

@@ -28,7 +28,7 @@ def _fit_context_budget(
     total_neighbors_count: int,
     total_edges_count: int,
 ) -> str:
-    raw_json = json.dumps(context_payload, ensure_ascii=False)
+    raw_json = escape_delimiter_text(json.dumps(context_payload, ensure_ascii=False))
     if len(raw_json) <= PROMPT_MAX_CONTEXT_CHARS:
         return raw_json
 
@@ -43,7 +43,7 @@ def _fit_context_budget(
         traversal["included_edges"] = len(subgraph_edges)
         traversal["omitted_edges"] = max(0, total_edges_count - len(subgraph_edges))
         traversal["prompt_budget_trimmed"] = True
-        return json.dumps(context_payload, ensure_ascii=False)
+        return escape_delimiter_text(json.dumps(context_payload, ensure_ascii=False))
 
     # Phase 1: Drop lower-priority non-cross-repo edges from the tail first
     while len(raw_json) > PROMPT_MAX_CONTEXT_CHARS and subgraph_edges and not subgraph_edges[-1]["cross_repo"]:
@@ -214,12 +214,11 @@ def build_impact_brief_prompt(
         ],
     }
 
-    bounded_json = _fit_context_budget(
+    safe_graph_json = _fit_context_budget(
         context_payload,
         total_neighbors_count=len(neighbor_nodes),
         total_edges_count=len(edges),
     )
-    safe_graph_json = escape_delimiter_text(bounded_json)
     cleaned_change = (change_description or "").strip()
     safe_change = (
         escape_delimiter_text(sanitize_text_for_llm(cleaned_change))

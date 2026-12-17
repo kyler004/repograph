@@ -145,7 +145,11 @@ async def acquire_llm_slot(
     limit = settings.AI_MAX_CONCURRENT_REQUESTS
     redis_client = get_ai_redis_client(settings)
 
-    if redis_client is not None and callable(getattr(redis_client, "zrem", None)):
+    if (
+        redis_client is not None
+        and callable(getattr(redis_client, "eval", None))
+        and callable(getattr(redis_client, "zrem", None))
+    ):
         slot_key = "ai:llm:slots:v1"
         lease_seconds = max(15, int(settings.AI_TIMEOUT_SECONDS * max(1, provider_count)) + 15)
         ttl_seconds = lease_seconds + 5
