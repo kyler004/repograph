@@ -624,7 +624,7 @@ async def test_impact_brief_endpoint_failover_empty_risks_and_atomic_fallback(
                         "message": {
                             "content": json.dumps(
                                 {
-                                    "risk_level": "Low",
+                                    "risk_level": "High",
                                     "summary": "OpenAI failover summary.",
                                     "breaking_risks": [],
                                     "migration_checklist_markdown": "- [ ] OpenAI failover checklist",
@@ -647,7 +647,7 @@ async def test_impact_brief_endpoint_failover_empty_risks_and_atomic_fallback(
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["source_mode"] == "llm"
-        assert body["risk_level"] == "Low"
+        assert body["risk_level"] == "High"
         assert body["summary"] == "OpenAI failover summary."
         assert body["breaking_risks"] == []
         assert body["migration_checklist_markdown"] == "- [ ] OpenAI failover checklist"

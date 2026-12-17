@@ -36,6 +36,7 @@ from app.services.ai.heuristic import (
     build_heuristic_brief,
     compute_risk_level,
     compute_subgraph_stats,
+    max_risk_level,
 )
 from app.services.ai.prompt_builder import build_impact_brief_prompt
 from app.services.ai.prompts import PROMPT_VERSION, get_impact_analyst_prompt
@@ -72,6 +73,7 @@ def _log_ai_brief_event(
     coalesced: bool,
     fallback_reason: str | None,
     usage: TokenUsage | None = None,
+    risk_level_floored: bool = False,
 ) -> None:
     payload = {
         "event": "ai_impact_brief",
@@ -89,6 +91,7 @@ def _log_ai_brief_event(
         "subgraph_nodes": len(subgraph["nodes"]),
         "subgraph_edges": len(subgraph["edges"]),
         "rubric_risk_level": rubric_risk_level,
+        "risk_level_floored": risk_level_floored,
         "latency_ms": round(latency_ms, 2),
         "prompt_tokens": usage.prompt_tokens if usage else None,
         "completion_tokens": usage.completion_tokens if usage else None,
@@ -223,6 +226,7 @@ async def generate_impact_brief_from_context(
 
     usage_holder: list[TokenUsage] = []
     fallback_reason_holder: list[str | None] = [None]
+    risk_floored_holder: list[bool] = [False]
 
     async def _execute_llm_or_fallback() -> ImpactBriefResponse:
         skipped_circuit = False
@@ -260,10 +264,23 @@ async def generate_impact_brief_from_context(
                                 timeout=settings.AI_TIMEOUT_SECONDS,
                             )
                         await record_provider_success(provider.name)
+                        effective_risk_level = max_risk_level(
+                            rubric_risk_level,
+                            llm_output.risk_level,
+                        )
+                        if effective_risk_level != llm_output.risk_level:
+                            risk_floored_holder[0] = True
+                            logger.warning(
+                                "Floored LLM risk_level from %s to rubric minimum %s (provider=%s, model=%s)",
+                                llm_output.risk_level,
+                                effective_risk_level,
+                                provider.name,
+                                provider.model,
+                            )
                         response = ImpactBriefResponse(
                             node_id=target["id"],
                             qualified_name=target["qualified_name"],
-                            risk_level=llm_output.risk_level,
+                            risk_level=effective_risk_level,
                             source_mode="llm",
                             provider=provider.name,
                             model=provider.model,
@@ -337,6 +354,7 @@ async def generate_impact_brief_from_context(
         coalesced=coalesced,
         fallback_reason=fallback_reason,
         usage=usage_holder[0] if usage_holder else None,
+        risk_level_floored=risk_floored_holder[0],
     )
     return response
 
